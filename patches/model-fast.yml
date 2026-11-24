@@ -1,0 +1,9 @@
+# 示例 patch：轻量模型配置
+# 文件格式与 ~/.dsh/profiles/web/cordis.patch.yml 相同（顶层是数组）。
+# 这里用占位 id/name 演示结构；真实生效前请改成你已安装的插件 id。
+# 用 dsh --profile web --dump-config 可查看合并后的完整配置。
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: workbuddy-ai-vision
+    model: hy4flash-free

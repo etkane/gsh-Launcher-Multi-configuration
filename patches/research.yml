@@ -1,0 +1,7 @@
+# 示例 patch：研究/搜索增强配置
+# 用 dsh --profile web --patch patches/research.yml --dump-config 查看合并结果。
+- id: web
+  name: "@deepseek-ai/dsh-web"
+  config:
+    searchProvider: bing
+    fetchProvider: http-proxy

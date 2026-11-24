@@ -1,0 +1,28 @@
+{
+  "presets": [
+    {
+      "name": "Web 默认配置",
+      "description": "使用当前 web profile 的原始配置，不叠加任何 patch。等同于 dsh web。",
+      "profile": "web",
+      "patches": [],
+      "port": "",
+      "no_open": false
+    },
+    {
+      "name": "救援 profile",
+      "description": "用随 DSH 附带的 rescue profile 启动，适合配置出问题时排错。",
+      "profile": "rescue",
+      "patches": [],
+      "port": "",
+      "no_open": false
+    },
+    {
+      "name": "新预设",
+      "description": "",
+      "profile": "web",
+      "patches": [],
+      "port": "",
+      "no_open": false
+    }
+  ]
+}
