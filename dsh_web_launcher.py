@@ -246,6 +246,25 @@ EN_DICT = {
     "关闭窗口时隐藏到系统托盘（取消则直接退出程序）": "Hide to system tray on close (uncheck to quit directly)",
     "恢复窗口 (&R)": "Restore window (&R)",
     "退出 (&Q)": "Quit (&Q)",
+    "确定": "OK",
+    "取消": "Cancel",
+    "使用现有 Profile": "Use existing Profile",
+    "新建独立 Profile（与 web/desktop 完全隔离）": "Create isolated Profile (separate from web/desktop)",
+    "新 Profile 名称：": "New Profile name:",
+    "模板来源：": "Template:",
+    "起始配置层（详见下方说明）：": "Starting config layer (see details below):",
+    "说明：新建的 Profile 拥有独立的 node_modules 与配置目录，与 web/desktop 互不干扰。":
+        "Note: a new Profile has its own node_modules and config directory, isolated from web/desktop.",
+    "请填写新 Profile 名称。": "Enter a name for the new Profile.",
+    "该名称与内置 profile 冲突，请换一个。": "That name conflicts with a built-in profile; pick another.",
+    "Profile 名只能包含字母、数字、下划线和连字符。":
+        "Profile names may only contain letters, digits, underscores and hyphens.",
+    "该 Profile 已存在，为避免覆盖已有配置，请换一个名称。":
+        "That Profile already exists; pick another name to avoid overwriting existing config.",
+    "创建独立 Profile 失败：\n": "Failed to create isolated Profile:\n",
+    "创建独立 Profile 失败。": "Failed to create isolated Profile.",
+    "Profile 创建后未找到 package.json。": "package.json not found after Profile creation.",
+    "已创建独立 Profile：": "Created isolated Profile: ",
 }
 
 def T(text: str) -> str:
@@ -361,6 +380,55 @@ def save_layer_snapshot(name: str, profile: str, layer: str) -> str:
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(comment + "\n" + body.strip() + "\n")
     return os.path.relpath(path, HERE)
+
+SHIPPED_PROFILE_NAMES = {"web", "acp", "headless", "sdk", "sdk-minimal", "desktop"}
+PROFILE_TEMPLATE_NAMES = ["web", "acp", "headless", "sdk", "sdk-minimal"]
+
+LAYER_HELP_ZH = (
+    "Bundle（插件自带）：各插件包自带的默认配置，最底层，不可直接改。\n"
+    "Profile（用户配置）：当前 Profile 的 cordis.patch.yml，你在 dsh 网页里改的长期设置主要存这里。\n"
+    "Home（机器级）：$DSH_HOME/cordis.patch.yml，对本机所有 Profile 生效，优先级更高。\n"
+    "Patch（覆盖层）：不预置任何配置，只以当前 Profile 为基础，最干净、最灵活。\n"
+    "影响：选 Bundle/Profile/Home 会把“从该层往上的累积配置”抓成快照存到 configs/ 并作为 --patch 叠加；选 Patch 则不预置。"
+)
+LAYER_HELP_EN = (
+    "Bundle (shipped): default config shipped inside each plugin package; the lowest layer, read-only.\n"
+    "Profile (user): the current Profile's cordis.patch.yml; most long-term settings you change in the dsh web UI live here.\n"
+    "Home (machine): $DSH_HOME/cordis.patch.yml; applies to every Profile on this machine and has higher priority.\n"
+    "Patch (overlay): preloads nothing, starts from the current Profile only; cleanest and most flexible.\n"
+    "Effect: Bundle/Profile/Home capture the accumulated config from that layer upward into configs/ as a --patch overlay; Patch preloads nothing."
+)
+
+def layer_help() -> str:
+    return LAYER_HELP_EN if LANG == "en" else LAYER_HELP_ZH
+
+def create_isolated_profile(name: str, template: str) -> Tuple[bool, str]:
+    """用 --from-default-profile 一次性创建独立 Profile；绝不覆盖已存在目录。"""
+    name = (name or "").strip()
+    if not name:
+        return False, T("请填写新 Profile 名称。")
+    if name.lower() in SHIPPED_PROFILE_NAMES:
+        return False, T("该名称与内置 profile 冲突，请换一个。")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return False, T("Profile 名只能包含字母、数字、下划线和连字符。")
+    profile_dir = os.path.join(DSH_HOME, "profiles", name)
+    if os.path.isdir(profile_dir):
+        return False, T("该 Profile 已存在，为避免覆盖已有配置，请换一个名称。")
+    dsh_exe, _ = find_dsh()
+    if not dsh_exe:
+        return False, T("未在 PATH 中找到 dsh 命令。")
+    cmd = [dsh_exe, "--profile", name, "--from-default-profile", template or "web", "--dump-config"]
+    try:
+        proc = subprocess.run(cmd, cwd=HERE, capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=90)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{T('创建独立 Profile 失败：\n')}{exc}"
+    if proc.returncode != 0:
+        return False, (proc.stderr or proc.stdout or T("创建独立 Profile 失败。")).strip()[-500:]
+    if not os.path.isfile(os.path.join(profile_dir, "package.json")):
+        return False, T("Profile 创建后未找到 package.json。")
+    return True, ""
+
 
 APP_TITLE = T("DSH Web 配置启动器")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2022,7 +2090,7 @@ class LauncherApp(tk.Tk):
 
     # ---- 预设管理 ----
     def _new_preset(self) -> None:
-        self._preset_dialog(T("新建预设"), Preset(T("新预设"), "", self.profile_combo.get() or "web", []))
+        self._preset_dialog(T("新建预设"), Preset(T("新预设"), "", self.profile_combo.get() or "web", []), allow_new_profile=True)
 
     def _copy_preset(self) -> None:
         src = self._current_preset()
@@ -2033,7 +2101,7 @@ class LauncherApp(tk.Tk):
                 copy_port = ""  # 固定端口副本默认留空，提示用户重新指定
             self._preset_dialog(T("复制预设"), Preset(src.name + T(" - 副本"), src.description, src.profile,
                                                    list(src.patches), copy_port, src.no_open, src.show_console,
-                                                   src.base_layer))
+                                                   src.base_layer), allow_new_profile=False)
 
     def _delete_preset(self) -> None:
         preset = self._current_preset()
@@ -2048,41 +2116,98 @@ class LauncherApp(tk.Tk):
             self._populate_list()
             self._on_select()
 
-    def _preset_dialog(self, title: str, preset: Preset) -> None:
+    def _preset_dialog(self, title: str, preset: Preset, allow_new_profile: bool = True) -> None:
         dlg = tk.Toplevel(self)
         dlg.title(title)
-        dlg.geometry("500x320")
+        # 不再固定 320 高：内容 reqh 约 460，固定高度会把底部“确定”按钮挤扁到看不见文字。
+        dlg.geometry("580x620")
+        dlg.minsize(520, 480)
         dlg.transient(self)
         dlg.grab_set()
+
         ttk.Label(dlg, text=T("名称：")).pack(anchor=tk.W, padx=12, pady=(12, 2))
         name = tk.StringVar(value=preset.name)
         ttk.Entry(dlg, textvariable=name, width=60).pack(fill=tk.X, padx=12)
+
         ttk.Label(dlg, text=T("说明：")).pack(anchor=tk.W, padx=12, pady=(10, 2))
         desc = tk.StringVar(value=preset.description)
         ttk.Entry(dlg, textvariable=desc, width=60).pack(fill=tk.X, padx=12)
-        ttk.Label(dlg, text="Profile：").pack(anchor=tk.W, padx=12, pady=(10, 2))
-        prof = tk.StringVar(value=preset.profile)
-        ttk.Combobox(dlg, textvariable=prof, values=[p.name for p in self.profiles], state="readonly", width=30).pack(fill=tk.X, padx=12)
 
-        # 起始层选择：新建预设时从哪一层配置开始。patch 表示不预置快照。
-        ttk.Label(dlg, text=T("起始配置层：")).pack(anchor=tk.W, padx=12, pady=(10, 2))
+        # ---- Profile 选择：使用现有 / 新建独立 Profile ----
+        existing = [p.name for p in self.profiles]
+        prof = tk.StringVar(value=preset.profile if preset.profile in existing else (existing[0] if existing else "web"))
+        new_name = tk.StringVar(value="")
+        template = tk.StringVar(value="web")
+        default_mode = "new" if allow_new_profile else "existing"
+        mode = tk.StringVar(value=default_mode)
+
+        pf = ttk.LabelFrame(dlg, text="Profile", padding=8)
+        pf.pack(fill=tk.X, padx=12, pady=(12, 0))
+        ttk.Radiobutton(pf, text=T("使用现有 Profile"), variable=mode, value="existing",
+                        command=lambda: _toggle_profile()).pack(anchor=tk.W)
+        row_existing = ttk.Frame(pf)
+        row_existing.pack(fill=tk.X, pady=(2, 4))
+        ttk.Combobox(row_existing, textvariable=prof, values=existing,
+                     state="readonly", width=30).pack(side=tk.LEFT)
+        ttk.Radiobutton(pf, text=T("新建独立 Profile（与 web/desktop 完全隔离）"),
+                        variable=mode, value="new",
+                        command=lambda: _toggle_profile()).pack(anchor=tk.W, pady=(6, 0))
+        row_new = ttk.Frame(pf)
+        row_new.pack(fill=tk.X, pady=(2, 0))
+        ttk.Label(row_new, text=T("新 Profile 名称：")).pack(side=tk.LEFT)
+        tk.Entry(row_new, textvariable=new_name, width=24).pack(side=tk.LEFT, padx=4)
+        ttk.Label(row_new, text=T("模板来源：")).pack(side=tk.LEFT, padx=(10, 0))
+        ttk.Combobox(row_new, textvariable=template, values=PROFILE_TEMPLATE_NAMES,
+                     state="readonly", width=12).pack(side=tk.LEFT, padx=4)
+        ttk.Label(pf, text=T("说明：新建的 Profile 拥有独立的 node_modules 与配置目录，与 web/desktop 互不干扰。"),
+                  style="Sub.TLabel", wraplength=520, justify=tk.LEFT).pack(anchor=tk.W, pady=(4, 0))
+
+        def _toggle_profile() -> None:
+            state_existing = tk.NORMAL if mode.get() == "existing" else tk.DISABLED
+            state_new = tk.NORMAL if mode.get() == "new" else tk.DISABLED
+            for w in row_existing.winfo_children():
+                try:
+                    w.configure(state=state_existing)
+                except Exception:  # noqa: BLE001
+                    pass
+            for w in row_new.winfo_children():
+                try:
+                    w.configure(state=state_new)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        # ---- 起始配置层 ----
+        ttk.Label(dlg, text=T("起始配置层（详见下方说明）：")).pack(anchor=tk.W, padx=12, pady=(12, 2))
         layer_vars = {k: layer_display(k) for k in LAYER_KEYS}
         layer_rev = {v: k for k, v in layer_vars.items()}
         layer = tk.StringVar(value=layer_vars.get(preset.base_layer, layer_vars["patch"]))
         ttk.Combobox(dlg, textvariable=layer, values=[layer_vars[k] for k in LAYER_KEYS],
                      state="readonly", width=30).pack(fill=tk.X, padx=12)
-        ttk.Label(dlg, text=T("　Bundle/Profile/Home 会抓取当前快照存到 configs/ 作为 --patch 叠加；\n　选 Patch 则不预置，只以 Profile 当前配置为基础。"),
-                  style="Sub.TLabel", justify=tk.LEFT).pack(anchor=tk.W, padx=12, pady=(4, 0))
+        help_text = tk.Text(dlg, height=9, wrap=tk.WORD, font=("Microsoft YaHei UI", 9))
+        help_text.pack(fill=tk.BOTH, expand=True, padx=12, pady=(6, 0))
+        help_text.insert("1.0", layer_help())
+        help_text.configure(state=tk.DISABLED)
 
         def save() -> None:
             n = name.get().strip()
             if not n:
                 messagebox.showwarning(APP_TITLE, T("请填写名称。"), parent=dlg)
                 return
-            preset.name, preset.description, preset.profile = n, desc.get().strip(), prof.get()
+            # Profile 解析
+            if mode.get() == "new":
+                ok, err = create_isolated_profile(new_name.get().strip(), template.get())
+                if not ok:
+                    messagebox.showerror(APP_TITLE, err, parent=dlg)
+                    return
+                preset.profile = new_name.get().strip()
+                messagebox.showinfo(APP_TITLE,
+                                    f"{T('已创建独立 Profile：')}{preset.profile}", parent=dlg)
+                self.profiles = discover_profiles()
+            else:
+                preset.profile = prof.get()
+            preset.name, preset.description = n, desc.get().strip()
             new_layer = layer_rev.get(layer.get(), "patch")
             preset.base_layer = new_layer
-            # 非 patch 层：抓取累积快照存到 configs/ 并挂到预设的 patches 首位。
             if new_layer != "patch":
                 try:
                     snap = save_layer_snapshot(n, preset.profile, new_layer)
@@ -2091,7 +2216,6 @@ class LauncherApp(tk.Tk):
                     return
                 if snap not in preset.patches:
                     preset.patches.insert(0, snap)
-            # 保留 dialog 带入的 port/no_open（若有）
             self.presets.append(preset)
             save_presets(self.presets)
             dlg.destroy()
@@ -2103,7 +2227,11 @@ class LauncherApp(tk.Tk):
                     break
             self._on_select()
 
-        ttk.Button(dlg, text=T("保存"), command=save).pack(pady=18)
+        btnbar = ttk.Frame(dlg)
+        btnbar.pack(fill=tk.X, pady=(10, 14))
+        ttk.Button(btnbar, text=T("确定"), command=save).pack(side=tk.RIGHT, padx=(0, 12))
+        ttk.Button(btnbar, text=T("取消"), command=dlg.destroy).pack(side=tk.RIGHT, padx=(0, 6))
+        _toggle_profile()
 
     def _open_presets_file(self) -> None:
         if not os.path.isfile(PRESETS_FILE):
