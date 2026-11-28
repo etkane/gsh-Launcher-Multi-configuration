@@ -7,3 +7,4 @@ autostart-config.json
 service-config.json
 configs/*
 !configs/.gitkeep
+!configs/四层配置说明.md

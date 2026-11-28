@@ -13,8 +13,10 @@ A small GUI tool for everyday users: pick a **preset**, toggle **plugins & featu
 - **长期配置 Persistent config**：勾选结果保存为 dsh 原生格式的 patch，存放到 `configs/`，通过 `--patch` 叠加，随时可回退，不污染原配置。 Save toggles as native dsh patches in `configs/`, applied via `--patch` — fully reversible, original config untouched.
 - **多实例并行 Multi-instance**：每个预设可设独立端口（固定 / `auto` 自动分配 / 留空默认 3080），支持"不自动打开浏览器"；启动前做端口占用预检。 Per-preset port (fixed / `auto` / empty=3080), "do not open browser" option, and pre-launch port-conflict check.
 - **中英切换 Bilingual UI**：右上角下拉框一键切换中文 / English，选择自动保存到 `settings.json`。 Switch between 中文 / English from the top-right dropdown; the choice is saved to `settings.json`.
+- **四层配置起点 Four-layer starting point**：新建/复制预设时可选从 Bundle / Profile / Home / Patch 哪一层开始；选定层会抓取累积快照存到 `configs/` 作为 `--patch` 叠加，不影响 web 默认配置。详见 [configs/四层配置说明.md](configs/四层配置说明.md)。 When creating/copying a preset, choose which layer (Bundle / Profile / Home / Patch) to start from; the chosen layer is captured as a snapshot into `configs/` and applied via `--patch`, leaving the web default config untouched. See [configs/四层配置说明.md](configs/四层配置说明.md).
 - **进程与后台 Process & background**：扫描运行中的 dsh 进程并强制停止；启用开机启动（无需管理员）；注册 Windows 服务（需管理员 + pywin32）。 Scan running dsh processes and force-stop them; enable start-on-login (no admin needed); install a Windows service (admin + pywin32 required).
-- **零依赖 Zero dependency**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；服务功能可选依赖 pywin32。 Python 3 + tkinter (bundled with official Windows Python), no third-party libs required; pywin32 only for the optional service feature.
+- **系统托盘 System tray**：关闭窗口默认隐藏到托盘（右下角图标，左键恢复 / 右键菜单），可在启动选项里改为直接退出。 Closing the window hides to the tray by default (click to restore / right-click menu); change to quit directly in the launch options.
+- **零依赖 Zero dependency**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；服务功能可选依赖 pywin32（托盘优先用 pywin32，缺库则自动改为直接退出）。 Python 3 + tkinter (bundled with official Windows Python), no third-party libs required; pywin32 only for the optional service feature (tray uses pywin32 when available, otherwise falls back to quit).
 
 ## 快速开始 / Quick start
 
@@ -60,7 +62,8 @@ dsh --profile web --patch configs/xxx.yml --port 8081 --no-open
 | `dsh_service.py` | Windows 服务包装器（可选）/ Windows service wrapper (optional) |
 | `presets.json` | 预设配置 / Presets (name/desc/profile/patch/port/browser options) |
 | `settings.json` | 界面语言等设置 / UI language and other settings |
-| `configs/` | 用户自定义配置长期存储目录 / Persistent user config directory |
+| `configs/` | 用户自定义配置长期存储目录（四层快照、插件配置）/ Persistent user config directory (four-layer snapshots, plugin configs) |
+| `configs/四层配置说明.md` | 四层配置原理与隔离说明 / Four-layer config guide and isolation notes |
 | `plugin-meta.json` | 用户手动补充的插件说明/发布页（可选，自动生成）/ User-added plugin notes/homepages (optional, auto-generated) |
 | `patches/` | 示例 patch / Example patches |
 | `使用说明.md` | 详细使用说明（中文）/ Detailed usage guide (Chinese) |
@@ -83,3 +86,6 @@ See the bilingual sections above — every feature, the override order, the mult
 - **Configure**: pick a preset → tune plugins on the *Plugins & Features* tab → optionally set a port → *Launch DSH Web*.
 - **Background**: the *Processes & Background* tab lets you scan/force-stop dsh processes, enable start-on-login, and manage a Windows service (run the launcher as administrator for the service).
 - **Revert**: all plugin changes live in `configs/*.yml` patches — delete a patch or untoggle to revert, with no changes to your profile's own files.
+- **Four layers**: when creating a preset, pick a starting layer; the launcher snapshots that layer into `configs/` and stacks it via `--patch`. Changes in a launched instance never write back to the web default profile. See [configs/四层配置说明.md](configs/四层配置说明.md).
+- **Tray**: closing the window minimizes to a system-tray icon by default (left-click to restore, right-click for menu). Uncheck "Hide to system tray on close" in the launch options to quit directly instead.
+- **Background launch**: the `.bat` entry, start-on-login and the Windows service all launch the real `dsh` CLI headlessly (verified end-to-end); the service needs administrator rights and pywin32. No extra packaging is required — just keep the folder together.
