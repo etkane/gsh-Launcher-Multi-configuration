@@ -1,56 +1,85 @@
-# DSH Web 配置启动器
+# DSH Web 配置启动器 / DSH Web Launcher
 
-一个给普通用户用的图形界面小工具：用 GUI 选择**预设配置**、勾选要开启/关闭的**插件与功能**，然后**一键启动独立的 dsh web 会话**。无需记命令行，不修改 profile 原始配置文件。
+> 中文 | [English](#english)
 
-## 功能
+一个给普通用户用的图形界面小工具：用 GUI 选择**预设配置**、勾选要开启/关闭的**插件与功能**，然后**一键启动独立的 dsh web 会话**。无需记命令行，不修改 profile 原始配置文件。界面支持**中英双语切换**。
 
-- **预设管理**：新建 / 复制 / 删除预设，每个预设包含 profile、patch 层、端口与浏览器选项；支持搜索。
-- **插件配置**：自动扫描本机 dsh 的插件/功能（bundle + 用户 patch），勾选即可切换启用/禁用；支持搜索、按来源/状态过滤、多列排序；查看插件描述并一键打开发布页；用户可补充说明与链接。
-- **长期配置**：勾选结果保存为 dsh 原生格式的 patch，存放到 `configs/`，通过 `--patch` 叠加，随时可回退，不污染原配置。
-- **多实例并行**：每个预设可设独立端口（固定端口 / `auto` 自动分配 / 留空默认 3080），支持"不自动打开浏览器"；启动前做端口占用预检。
-- **零依赖**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；用正则做轻量 YAML 解析。
+A small GUI tool for everyday users: pick a **preset**, toggle **plugins & features**, then **launch an independent dsh web session** with one click. No command line to memorize, and your profile's original config is never modified. The UI supports **Chinese/English switching**.
 
-## 快速开始
+## 功能 / Features
+
+- **预设管理 Presets**：新建 / 复制 / 删除预设，每个预设包含 profile、patch 层、端口与浏览器选项；支持搜索。 Create / copy / delete presets; each holds a profile, patch layers, port and browser options; searchable.
+- **插件配置 Plugins**：自动扫描本机 dsh 的插件/功能（bundle + 用户 patch），勾选即可切换启用/禁用；支持搜索、按来源/状态过滤、多列排序；查看插件描述并一键打开发布页。 Auto-scan local plugins/features (bundles + user patches), toggle enable/disable by clicking; search, filter by source/status, multi-column sort; view descriptions and open homepages.
+- **长期配置 Persistent config**：勾选结果保存为 dsh 原生格式的 patch，存放到 `configs/`，通过 `--patch` 叠加，随时可回退，不污染原配置。 Save toggles as native dsh patches in `configs/`, applied via `--patch` — fully reversible, original config untouched.
+- **多实例并行 Multi-instance**：每个预设可设独立端口（固定 / `auto` 自动分配 / 留空默认 3080），支持"不自动打开浏览器"；启动前做端口占用预检。 Per-preset port (fixed / `auto` / empty=3080), "do not open browser" option, and pre-launch port-conflict check.
+- **中英切换 Bilingual UI**：右上角下拉框一键切换中文 / English，选择自动保存到 `settings.json`。 Switch between 中文 / English from the top-right dropdown; the choice is saved to `settings.json`.
+- **进程与后台 Process & background**：扫描运行中的 dsh 进程并强制停止；启用开机启动（无需管理员）；注册 Windows 服务（需管理员 + pywin32）。 Scan running dsh processes and force-stop them; enable start-on-login (no admin needed); install a Windows service (admin + pywin32 required).
+- **零依赖 Zero dependency**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；服务功能可选依赖 pywin32。 Python 3 + tkinter (bundled with official Windows Python), no third-party libs required; pywin32 only for the optional service feature.
+
+## 快速开始 / Quick start
 
 双击 `启动DSH配置启动器.bat` 即可（需先安装 Python 3 且 `dsh` 在 PATH 中）。
 
+Double-click `启动DSH配置启动器.bat` (requires Python 3 installed and `dsh` on PATH).
+
 ```sh
-py -3 -c "import tkinter"   # 验证 tkinter
-dsh --version               # 验证 dsh
+py -3 -c "import tkinter"   # 验证 tkinter / verify tkinter
+dsh --version               # 验证 dsh / verify dsh
 ```
 
-## 工作原理
+## 工作原理 / How it works
 
 所有开关都通过 patch 条目覆盖实现，由 `--patch` 传给 dsh，绝不修改 profile 原始配置：
+
+All toggles are applied as patch overrides passed to dsh via `--patch`; the profile's original config is never touched:
 
 ```yaml
 - id: caveman
   name: dsh-caveman
-  disabled: true    # false=启用, true=禁用
+  disabled: true    # false=启用 enabled, true=禁用 disabled
 ```
 
 配置叠加顺序（低 → 高）：bundle patch → profile 的 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → 命令行 `--patch`。
 
+Override order (low → high): bundle patch → profile `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → command-line `--patch`.
+
 多实例通过 web app 的 `--port` 参数实现（放在所有 `--patch` 之后透传）：
+
+Multi-instance uses the web app's `--port` argument (passed through after all `--patch` flags):
 
 ```sh
 dsh --profile web --patch configs/xxx.yml --port 8081 --no-open
 ```
 
-## 文件说明
+## 文件说明 / Files
 
-| 文件 | 作用 |
+| 文件 File | 作用 Purpose |
 |---|---|
-| `启动DSH配置启动器.bat` | 双击入口（自动找 Python，出错停留不闪退） |
-| `dsh_web_launcher.py` | GUI 主程序 |
-| `presets.json` | 预设配置（名字/说明/profile/patch/端口/浏览器选项） |
-| `configs/` | 用户自定义配置长期存储目录 |
-| `plugin-meta.json` | 用户手动补充的插件说明/发布页（可选，自动生成） |
-| `patches/` | 示例 patch |
-| `使用说明.md` | 详细使用说明（中文） |
+| `启动DSH配置启动器.bat` | 双击入口（自动找 Python，出错停留不闪退）/ Double-click entry (finds Python, stays open on error) |
+| `dsh_web_launcher.py` | GUI 主程序 / Main GUI program |
+| `dsh_service.py` | Windows 服务包装器（可选）/ Windows service wrapper (optional) |
+| `presets.json` | 预设配置 / Presets (name/desc/profile/patch/port/browser options) |
+| `settings.json` | 界面语言等设置 / UI language and other settings |
+| `configs/` | 用户自定义配置长期存储目录 / Persistent user config directory |
+| `plugin-meta.json` | 用户手动补充的插件说明/发布页（可选，自动生成）/ User-added plugin notes/homepages (optional, auto-generated) |
+| `patches/` | 示例 patch / Example patches |
+| `使用说明.md` | 详细使用说明（中文）/ Detailed usage guide (Chinese) |
 
-详细用法见 [使用说明.md](使用说明.md)。
+详细用法见 [使用说明.md](使用说明.md)。 / See [使用说明.md](使用说明.md) for detailed usage.
 
-## 许可
+## 许可 / License
 
-仅供个人学习与本地使用。
+仅供个人学习与本地使用。 / For personal study and local use only.
+
+---
+
+<a id="english"></a>
+
+## English (quick reference)
+
+See the bilingual sections above — every feature, the override order, the multi-instance command and the file table are mirrored in English. The GUI itself switches between Chinese and English via the top-right language dropdown; your choice persists in `settings.json`.
+
+- **Launch**: double-click `启动DSH配置启动器.bat`.
+- **Configure**: pick a preset → tune plugins on the *Plugins & Features* tab → optionally set a port → *Launch DSH Web*.
+- **Background**: the *Processes & Background* tab lets you scan/force-stop dsh processes, enable start-on-login, and manage a Windows service (run the launcher as administrator for the service).
+- **Revert**: all plugin changes live in `configs/*.yml` patches — delete a patch or untoggle to revert, with no changes to your profile's own files.

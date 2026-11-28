@@ -29,7 +29,235 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict, List, Optional, Tuple
 
-APP_TITLE = "DSH Web 配置启动器"
+# ----------------------------- 多语言 (i18n) -----------------------------
+LANG = "zh"  # "zh" 中文 / "en" English; loaded from settings.json below
+EN_DICT = {
+    "启动": "Start",
+    "停止": "Stop",
+    "DSH Web 配置启动器": "DSH Web Launcher",
+    "仅 Windows 支持此功能": "Windows only",
+    "查询超时": "Query timed out",
+    "无效 PID": "Invalid PID",
+    "保存设置失败：": "Failed to save settings: ",
+    "仅 Windows 支持开机启动": "Start-on-login is Windows-only",
+    "仅 Windows 支持": "Windows only",
+    "未安装": "Not installed",
+    "未知": "Unknown",
+    "缺少 dsh_service.py 服务包装脚本": "Missing dsh_service.py service wrapper script",
+    "缺少 pywin32，请先运行：py -3 -m pip install pywin32": "Missing pywin32, please run: py -3 -m pip install pywin32",
+    "写服务配置失败：": "Failed to write service config: ",
+    "无效操作": "Invalid action",
+    "读取 ": "Reading ",
+    " 失败: ": " failed: ",
+    "预设文件读取失败，使用内置默认：\n": "Failed to read presets file, using built-in defaults:\n",
+    "使用 web profile 的原始配置，不叠加任何 patch。": "Use the web profile's original config, no patches applied.",
+    "用 rescue profile 启动，适合排错。": "Launch with the rescue profile, useful for troubleshooting.",
+    "保存预设失败：\n": "Failed to save preset:\n",
+    "  选预设 → 调插件 → 一键启动": "  Pick a preset → tune plugins → launch",
+    "预设配置": "Presets",
+    "清除": "Clear",
+    "＋ 新建预设": "+ New preset",
+    "复制": "Duplicate",
+    "删除": "Delete",
+    " 启动 ": " Launch ",
+    " 插件与功能配置 ": " Plugins & Features ",
+    " 进程与后台 ": " Processes & Background ",
+    "提示：启动的是全新独立会话，不影响当前页面。": "Note: this launches a fresh independent session; the current page is unaffected.",
+    "编辑预设文件": "Edit presets file",
+    "启动 DSH Web": "Launch DSH Web",
+    "预设详情": "Preset details",
+    "启动配置": "Launch options",
+    "刷新": "Refresh",
+    "端口：": "Port: ",
+    "保存端口设置": "Save port setting",
+    "恢复默认": "Restore default",
+    "自动空闲端口": "Auto free port",
+    "留空=默认；auto=自动；改完点“保存端口设置”": "Blank=default; auto=automatic; then click \"Save port setting\"",
+    "不自动打开浏览器窗口": "Do not auto-open browser window",
+    "用可见 PowerShell 窗口启动（显示日志，窗口保持打开，便于手动关闭）": "Launch in a visible PowerShell window (shows logs, stays open for manual close)",
+    "叠加的 patch 层（按顺序，后者覆盖前者）：": "Patches to apply (in order, later ones override earlier): ",
+    "添加 patch…": "Add patch…",
+    "移除选中": "Remove selected",
+    "打开选中 patch": "Open selected patch",
+    "预览命令（只读）：": "Command preview (read-only): ",
+    "进程 / 开机启动 / 服务管理仅支持 Windows。": "Process / start-on-login / service management are Windows-only.",
+    "运行中的 DSH 进程": "Running DSH processes",
+    "端口": "Port",
+    "命令行": "Command line",
+    "刷新进程列表": "Refresh process list",
+    "强制停止选中": "Force stop selected",
+    "开机启动（登录 Windows 后自动启动一个 dsh，无需管理员）": "Start on login (auto-start a dsh after Windows login, no admin needed)",
+    "启用（用当前预设）": "Enable (using current preset)",
+    "关闭开机启动": "Disable start-on-login",
+    "提示：改了预设的端口/浏览器选项后，重新点一次“启用”以刷新。": "Note: after changing the preset's port/browser options, click \"Enable\" again to refresh.",
+    "Windows 服务（开机自启、后台常驻，需管理员 + pywin32）": "Windows service (auto-start, background, needs admin + pywin32)",
+    "当前会话是否管理员：%s": "Current session is administrator: %s",
+    "是": "Yes",
+    "否（服务管理需“以管理员身份运行”本启动器）": "No (service management requires running this launcher \"as administrator\")",
+    "安装服务（用当前预设）": "Install service (using current preset)",
+    "卸载服务": "Uninstall service",
+    "启动服务": "Start service",
+    "停止服务": "Stop service",
+    "开机启动：已启用": "Start-on-login: enabled",
+    "开机启动：未启用": "Start-on-login: disabled",
+    "服务状态：%s": "Service status: %s",
+    "未发现运行中的 dsh 进程。": "No running dsh processes found.",
+    "请先在列表里选中一个 dsh 进程。": "Please select a dsh process in the list first.",
+    "强制停止以下 dsh 进程（含其子进程）？\nPID: ": "Force stop the following dsh processes (including children)?\nPID: ",
+    "部分进程停止失败：\n": "Some processes failed to stop:\n",
+    "已强制停止选中的 dsh 进程。": "Force-stopped the selected dsh processes.",
+    "启用开机启动失败：\n": "Failed to enable start-on-login:\n",
+    "已启用开机启动：登录 Windows 后自动启动预设“": "Start-on-login enabled: after Windows login, auto-launch preset \"",
+    "如需取消，点“关闭开机启动”。": "To cancel, click \"Disable start-on-login\".",
+    "已关闭开机启动。": "Start-on-login disabled.",
+    "服务管理需要管理员权限。\n请关闭本启动器，右键“以管理员身份运行”后重试。": "Service management requires administrator rights.\nClose this launcher, right-click and \"Run as administrator\", then retry.",
+    "服务已安装并设为开机自动启动。\n可用“启动/停止服务”按钮控制。\n\n": "Service installed and set to auto-start.\nUse the Start/Stop service buttons to control it.\n\n",
+    "安装服务失败：\n": "Failed to install service:\n",
+    "服务已卸载。": "Service uninstalled.",
+    "卸载服务失败：\n": "Failed to uninstall service:\n",
+    "服务已": "Service ",
+    "服务": "service",
+    "失败：\n": " failed:\n",
+    "搜索：": "Search: ",
+    "来源：": "Source: ",
+    "状态：": "Status: ",
+    "排序：": "Sort: ",
+    "重新扫描": "Rescan",
+    "点“启用”列切换，保存后生成到该预设的自定义 patch；双击某行查看说明/发布页": "Click the \"Enabled\" column to toggle; saving writes a custom patch for the preset; double-click a row to view info/release page",
+    "批量（仅当前显示项）：": "Bulk (visible items only): ",
+    "全部启用": "Enable all",
+    "全部禁用": "Disable all",
+    "仅看已禁用": "Only disabled",
+    "仅看已启用": "Only enabled",
+    "全部插件": "All plugins",
+    "启用": "Enable",
+    "插件 ID": "Plugin ID",
+    "插件说明": "Plugin description",
+    "未选择插件": "No plugin selected",
+    "（点击链接打开发布页 / README）": "(click the link to open the release page / README)",
+    "编辑说明/链接…": "Edit info/link…",
+    "恢复自动获取": "Restore auto-fetch",
+    "配置名：": "Config name: ",
+    "保存为长期配置并用于当前预设": "Save as persistent config for current preset",
+    "（无说明）": "(no description)",
+    "  （文件不存在）": "  (file missing)",
+    " - 插件配置": " - plugin config",
+    "已刷新，发现 ": "Refreshed, found ",
+    " 个 profile。": " profiles.",
+    "请先选择一个预设。": "Please select a preset first.",
+    "端口必须是 1-65535 的数字，或留空（默认），或 auto。": "Port must be a number 1-65535, blank (default), or auto.",
+    "默认端口（3080）": "Default port (3080)",
+    "固定端口 ": "Fixed port ",
+    "已保存：": "Saved: ",
+    "\n预设“": "\nPreset \"",
+    "”的端口设置已持久化。": "\" port setting saved.",
+    "选择 patch 文件": "Select patch file",
+    "所有文件": "All files",
+    "该 patch 文件不存在。": "This patch file does not exist.",
+    "保存说明失败：\n": "Failed to save info:\n",
+    "当前筛选条件下没有显示的插件，无可操作项。": "No plugins visible under current filters; nothing to act on.",
+    "禁用": "Disable",
+    "已将当前显示的 ": "Set all ",
+    " 个插件全部设为": " visible plugins to ",
+    "隐藏的插件未改动；记得点下方“保存为长期配置”才会写入 patch。": "Hidden plugins were not changed; click \"Save as persistent config\" below to write the patch.",
+    "显示 ": "Show ",
+    " 个插件/功能": " plugins/features",
+    " 启用 / ✗ ": " enabled / ✗ ",
+    " 禁用）": " disabled)",
+    "来源包：": "Source package: ",
+    "当前：": "Current: ",
+    "（暂无描述，可点下方按钮自行补充）": "(no description yet, use the button below to add)",
+    "（暂无发布页链接，可点下方按钮补充）": "(no release link yet, use the button below to add)",
+    "该插件没有可用发布页链接。": "This plugin has no release link.",
+    "请先选择一个插件。": "Please select a plugin first.",
+    "编辑说明 - ": "Edit info - ",
+    "描述：": "Description: ",
+    "发布页 / README 链接：": "Release page / README link: ",
+    "（留空并保存可恢复自动获取的值）": "(leave blank and save to restore the auto-fetched value)",
+    "说明已保存。": "Info saved.",
+    "保存": "Save",
+    "# 由 DSH Web 配置启动器生成 —— 插件启用/禁用配置\n": "# Generated by DSH Web Launcher -- plugin enable/disable config\n",
+    "# 配置名：": "# Config name: ",
+    "    生成时间：": "    Generated: ",
+    "# 勾选状态见下方 disabled：false=启用，true=禁用\n": "# See disabled below: false=enabled, true=disabled\n",
+    "保存配置失败：\n": "Failed to save config:\n",
+    "配置“": "Config \"",
+    "”已保存并长期存储：\n": "\" saved and stored persistently:\n",
+    "\n\n已挂到预设“": "\n\nAttached to preset \"",
+    "”，下次启动自动叠加。": "\", auto-applied on next launch.",
+    "新建预设": "New preset",
+    "新预设": "New preset",
+    "复制预设": "Duplicate preset",
+    " - 副本": " - copy",
+    "至少保留一个预设。": "Keep at least one preset.",
+    "确定删除预设“": "Delete preset \"",
+    "”？（不会删除 patch 文件）": "\"? (patch files will not be deleted)",
+    "名称：": "Name: ",
+    "说明：": "Description: ",
+    "请填写名称。": "Please enter a name.",
+    "无法打开文件：\n": "Cannot open file:\n",
+    "无法打开链接：\n": "Cannot open link:\n",
+    "未在 PATH 中找到 dsh 命令。\n请确认 DSH CLI 已安装并加入 PATH，或从能运行 dsh 的终端启动本工具。": "dsh not found on PATH.\nMake sure the DSH CLI is installed and on PATH, or start this tool from a terminal where dsh works.",
+    "当前 PATH 中的 dsh 是桌面版包装器，不支持自定义端口 / 不打开浏览器选项。\n": "The dsh on PATH is the desktop wrapper and does not support custom ports / no-open-browser options.\n",
+    "这些设置可能被忽略。建议安装真实的 DSH CLI 并放在 PATH 靠前位置。": "These settings may be ignored. Install the real DSH CLI and put it earlier on PATH.",
+    "端口 ": "Port ",
+    " 已被占用（可能已有 dsh 实例在跑）。\n\n": " is already in use (a dsh instance may be running).\n\n",
+    "· 是(Y)：换一个自动空闲端口启动\n": "· Yes(Y): use an auto free port instead\n",
+    "· 否(N)：仍用该端口启动（可能失败）\n": "· No(N): still use this port (may fail)\n",
+    "· 取消：不启动": "· Cancel: do not launch",
+    "以下 patch 未找到，仍要继续吗？\n\n": "The following patches were not found. Continue anyway?\n\n",
+    "\n\n原样传给 dsh 可能导致启动失败。": "\n\nPassing them as-is to dsh may cause launch failure.",
+    "PowerShell窗口": "PowerShell window",
+    "独立控制台": "Separate console",
+    "，端口 ": ", port ",
+    "（默认 3080）": "(default 3080)",
+    "已在新 PowerShell 窗口启动 DSH Web": "DSH Web launched in a new PowerShell window",
+    "窗口会保持打开，可查看日志；关闭该窗口即停止这个 dsh 实例。": "The window stays open for logs; closing it stops this dsh instance.",
+    "已启动 DSH Web 会话": "DSH Web session launched",
+    "。\n请查看新打开的控制台/浏览器窗口。\n\n": ".\nCheck the newly opened console/browser window.\n\n",
+    "若没看到浏览器或怀疑启动失败，请在上方勾选“用可见 PowerShell 窗口启动”后重试，以查看具体错误。": "If no browser appeared or launch seems to have failed, check \"Launch in a visible PowerShell window\" above and retry to see the error.",
+    "启动失败：\n": "Launch failed:\n",
+}
+
+def T(text: str) -> str:
+    """Translate a display string. Chinese keys are identity in zh mode."""
+    if LANG == "en":
+        return EN_DICT.get(text, text)
+    return text
+
+def set_language(lang: str) -> None:
+    """Switch interface language and persist to settings.json."""
+    global LANG, APP_TITLE
+    LANG = "en" if lang == "en" else "zh"
+    APP_TITLE = T("DSH Web 配置启动器")
+    s = load_settings()
+    s["language"] = LANG
+    save_settings(s)
+
+# 逻辑键（中文，参与比较）与界面显示文本的双向映射。
+# 下拉框在英文模式下显示英文，但内部变量仍保存中文键，保证筛选/排序判断不变。
+_KEY_EN = {
+    "全部": "All", "仅启用": "Enabled only", "仅禁用": "Disabled only",
+    "来源包": "Package", "来源": "Source", "状态": "Status", "ID": "ID",
+    "自定义": "Custom", "用户 patch": "User patch", "bundle": "bundle",
+}
+_KEY_EN_REV = {v: k for k, v in _KEY_EN.items()}
+
+def disp_key(key: str) -> str:
+    """按当前语言把逻辑键转成界面显示文本。"""
+    return _KEY_EN.get(key, key) if LANG == "en" else key
+
+def key_from_disp(disp: str) -> str:
+    """把界面显示文本还原为逻辑键（中文）。"""
+    return _KEY_EN_REV.get(disp, disp) if LANG == "en" else disp
+
+STATUS_KEYS = ["全部", "仅启用", "仅禁用"]
+SORT_KEYS = ["ID", "来源包", "来源", "状态"]
+
+def disp_options(keys) -> list:
+    return [disp_key(k) for k in keys]
+
+APP_TITLE = T("DSH Web 配置启动器")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESETS_FILE = os.path.join(HERE, "presets.json")
 PLUGIN_META_FILE = os.path.join(HERE, "plugin-meta.json")
@@ -188,13 +416,15 @@ def is_admin() -> bool:
 def _run_ps(script: str, timeout: int = 30) -> Tuple[int, str, str]:
     """执行一段 PowerShell，返回 (returncode, stdout, stderr)。"""
     if sys.platform != "win32":
-        return 1, "", "仅 Windows 支持此功能"
+        return 1, "", T("仅 Windows 支持此功能")
     cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # PowerShell 在本机输出 UTF-8；text=True 会用系统 locale（GBK）解码，
+        # 命令行里一旦含中文路径就抛 UnicodeDecodeError，导致扫描结果为空。
+        r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
-        return 1, "", "查询超时"
+        return 1, "", T("查询超时")
     except Exception as exc:  # noqa: BLE001
         return 1, "", str(exc)
 
@@ -240,7 +470,7 @@ def kill_process_tree(pid: int) -> Tuple[bool, str]:
     try:
         pid = int(pid)
     except (ValueError, TypeError):
-        return False, "无效 PID"
+        return False, T("无效 PID")
     rc, out, err = _run_ps(f"taskkill /PID {pid} /T /F 2>&1", timeout=15)
     return rc == 0, (out + err).strip()
 
@@ -267,8 +497,12 @@ def save_settings(settings: Dict[str, Any]) -> None:
         with open(SETTINGS_FILE, "w", encoding="utf-8") as fh:
             json.dump(settings, fh, ensure_ascii=False, indent=2)
     except Exception as exc:  # noqa: BLE001
-        raise RuntimeError(f"保存设置失败：{exc}")
+        raise RuntimeError(f"{T('保存设置失败：')}{exc}")
 
+
+_settings = load_settings() if os.path.isfile(SETTINGS_FILE) else {}
+LANG = "en" if _settings.get("language") == "en" else "zh"
+APP_TITLE = T("DSH Web 配置启动器")  # 根据持久化的语言重算标题
 
 def enable_autostart(preset_name: str, port: str = "", no_open: bool = True) -> None:
     """写入「启动」文件夹的 bat，实现登录 Windows 后自动启动指定预设的 dsh。
@@ -277,7 +511,7 @@ def enable_autostart(preset_name: str, port: str = "", no_open: bool = True) -> 
     改预设设置后需重新点一次「启用」以刷新。
     """
     if sys.platform != "win32":
-        raise RuntimeError("仅 Windows 支持开机启动")
+        raise RuntimeError(T("仅 Windows 支持开机启动"))
     script = os.path.join(HERE, "dsh_web_launcher.py")
     pyexe = sys.executable
     use_py = bool(shutil.which("py")) and "pythonw" not in pyexe.lower()
@@ -317,7 +551,7 @@ def autostart_enabled() -> bool:
 def service_status() -> str:
     """查询 Windows 服务状态，返回简短中文字符串。"""
     if sys.platform != "win32":
-        return "仅 Windows 支持"
+        return T("仅 Windows 支持")
     rc, out, err = _run_ps(f"sc.exe query {SERVICE_NAME} 2>&1", timeout=15)
     text = (out + err).lower()
     if "state" in text:
@@ -326,8 +560,8 @@ def service_status() -> str:
                 return state
         return "已安装"
     if "does not exist" in text or "1060" in text or "不存在" in text:
-        return "未安装"
-    return "未知"
+        return T("未安装")
+    return T("未知")
 
 
 def _service_py_available() -> bool:
@@ -342,16 +576,16 @@ def service_install(profile: str, port: str = "", no_open: bool = True) -> Tuple
     """写服务配置并以 --startup auto 安装服务（调用方需确保管理员权限）。"""
     wrapper = os.path.join(HERE, "dsh_service.py")
     if not os.path.isfile(wrapper):
-        return False, "缺少 dsh_service.py 服务包装脚本"
+        return False, T("缺少 dsh_service.py 服务包装脚本")
     if not _service_py_available():
-        return False, "缺少 pywin32，请先运行：py -3 -m pip install pywin32"
+        return False, T("缺少 pywin32，请先运行：py -3 -m pip install pywin32")
     cfg = {"profile": profile, "port": port, "no_open": no_open,
            "dsh": find_dsh()[0], "cwd": HERE}
     try:
         with open(SERVICE_CONFIG, "w", encoding="utf-8") as fh:
             json.dump(cfg, fh, ensure_ascii=False, indent=2)
     except Exception as exc:  # noqa: BLE001
-        return False, f"写服务配置失败：{exc}"
+        return False, f"{T('写服务配置失败：')}{exc}"
     pyexe = sys.executable
     rc, out, err = _run_ps(f'& "{pyexe}" "{wrapper}" --startup auto install 2>&1', timeout=30)
     ok = rc == 0 or "already installed" in (out + err).lower() or "已安装" in (out + err)
@@ -361,7 +595,7 @@ def service_install(profile: str, port: str = "", no_open: bool = True) -> Tuple
 def service_remove() -> Tuple[bool, str]:
     wrapper = os.path.join(HERE, "dsh_service.py")
     if not _service_py_available():
-        return False, "缺少 pywin32，请先运行：py -3 -m pip install pywin32"
+        return False, T("缺少 pywin32，请先运行：py -3 -m pip install pywin32")
     rc, out, err = _run_ps(f'& "{sys.executable}" "{wrapper}" remove 2>&1', timeout=30)
     return rc == 0, (out + err).strip()[:1000]
 
@@ -369,7 +603,7 @@ def service_remove() -> Tuple[bool, str]:
 def service_control(action: str) -> Tuple[bool, str]:
     """start / stop 服务。"""
     if action not in ("start", "stop"):
-        return False, "无效操作"
+        return False, T("无效操作")
     rc, out, err = _run_ps(f"sc.exe {action} {SERVICE_NAME} 2>&1", timeout=30)
     text = (out + err).strip()
     ok = rc == 0 or ("1062" in text) or ("1060" in text) or ("already" in text.lower())
@@ -386,7 +620,7 @@ def parse_patch(path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
         with open(path, "r", encoding="utf-8-sig") as fh:
             lines = fh.readlines()
     except Exception as exc:  # noqa: BLE001
-        return [], [f"读取 {path} 失败: {exc}"]
+        return [], [f"{T('读取 ')}{path}{T(' 失败: ')}{exc}"]
 
     entries: List[Dict[str, Any]] = []
     errors: List[str] = []
@@ -479,7 +713,7 @@ def load_presets() -> List[Preset]:
             with open(PRESETS_FILE, "r", encoding="utf-8-sig") as fh:
                 data = json.load(fh)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showwarning(APP_TITLE, f"预设文件读取失败，使用内置默认：\n{PRESETS_FILE}\n\n{exc}")
+            messagebox.showwarning(APP_TITLE, f"{T('预设文件读取失败，使用内置默认：\n')}{PRESETS_FILE}\n\n{exc}")
             data = None
     if not data or not isinstance(data.get("presets"), list):
         return default_presets()
@@ -501,8 +735,8 @@ def load_presets() -> List[Preset]:
 
 def default_presets() -> List[Preset]:
     return [
-        Preset("Web 默认配置", "使用 web profile 的原始配置，不叠加任何 patch。", "web", []),
-        Preset("救援 profile", "用 rescue profile 启动，适合排错。", "rescue", []),
+        Preset("Web 默认配置", T("使用 web profile 的原始配置，不叠加任何 patch。"), "web", []),
+        Preset("救援 profile", T("用 rescue profile 启动，适合排错。"), "rescue", []),
     ]
 
 
@@ -519,7 +753,7 @@ def save_presets(presets: List[Preset]) -> None:
         with open(PRESETS_FILE, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
     except Exception as exc:  # noqa: BLE001
-        messagebox.showerror(APP_TITLE, f"保存预设失败：\n{exc}")
+        messagebox.showerror(APP_TITLE, f"{T('保存预设失败：\n')}{exc}")
 
 
 def discover_profiles() -> List[ProfileInfo]:
@@ -689,8 +923,13 @@ class LauncherApp(tk.Tk):
 
         header = ttk.Frame(main)
         header.pack(fill=tk.X, pady=(0, 10))
-        ttk.Label(header, text="DSH Web 配置启动器", style="Title.TLabel").pack(side=tk.LEFT)
-        ttk.Label(header, text="  选预设 → 调插件 → 一键启动", style="Sub.TLabel").pack(side=tk.LEFT, pady=(8, 0))
+        ttk.Label(header, text=T("DSH Web 配置启动器"), style="Title.TLabel").pack(side=tk.LEFT)
+        ttk.Label(header, text=T("  选预设 → 调插件 → 一键启动"), style="Sub.TLabel").pack(side=tk.LEFT, pady=(8, 0))
+        self.lang_var = tk.StringVar(value="中文" if LANG == "zh" else "English")
+        lang_cb = ttk.Combobox(header, textvariable=self.lang_var, values=["中文", "English"],
+                               state="readonly", width=9)
+        lang_cb.pack(side=tk.RIGHT)
+        lang_cb.bind("<<ComboboxSelected>>", self._on_language_change)
 
         # 主体：左侧预设，右侧 Notebook（启动 / 插件配置）
         paned = ttk.PanedWindow(main, orient=tk.HORIZONTAL)
@@ -698,14 +937,14 @@ class LauncherApp(tk.Tk):
 
         left = ttk.Frame(paned, padding=(0, 0, 8, 0))
         paned.add(left, weight=1)
-        ttk.Label(left, text="预设配置", style="Section.TLabel").pack(anchor=tk.W, pady=(0, 6))
+        ttk.Label(left, text=T("预设配置"), style="Section.TLabel").pack(anchor=tk.W, pady=(0, 6))
         sf = ttk.Frame(left)
         sf.pack(fill=tk.X, pady=(0, 6))
         self.search_var = tk.StringVar()
         self.search_entry = ttk.Entry(sf, textvariable=self.search_var)
         self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.search_entry.bind("<KeyRelease>", lambda _e: self._populate_list())
-        ttk.Button(sf, text="清除", width=6, command=self._clear_search).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(sf, text=T("清除"), width=6, command=self._clear_search).pack(side=tk.LEFT, padx=(4, 0))
         lf = ttk.Frame(left)
         lf.pack(fill=tk.BOTH, expand=True)
         self.preset_listbox = tk.Listbox(lf, font=("Microsoft YaHei UI", 10), activestyle="none",
@@ -718,9 +957,9 @@ class LauncherApp(tk.Tk):
         self.preset_listbox.bind("<Double-Button-1>", lambda _e: self.launch())
         lbtn = ttk.Frame(left)
         lbtn.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(lbtn, text="＋ 新建预设", command=self._new_preset).pack(side=tk.LEFT)
-        ttk.Button(lbtn, text="复制", command=self._copy_preset).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(lbtn, text="删除", command=self._delete_preset).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(lbtn, text=T("＋ 新建预设"), command=self._new_preset).pack(side=tk.LEFT)
+        ttk.Button(lbtn, text=T("复制"), command=self._copy_preset).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(lbtn, text=T("删除"), command=self._delete_preset).pack(side=tk.LEFT, padx=(4, 0))
 
         right = ttk.Frame(paned, padding=(8, 0, 0, 0))
         paned.add(right, weight=2)
@@ -729,36 +968,62 @@ class LauncherApp(tk.Tk):
 
         # Tab 1：启动
         tab1 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab1, text=" 启动 ")
+        self.notebook.add(tab1, text=T(" 启动 "))
         self._build_launch_tab(tab1)
 
         # Tab 2：插件与功能
         tab2 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab2, text=" 插件与功能配置 ")
+        self.notebook.add(tab2, text=T(" 插件与功能配置 "))
         self._build_plugins_tab(tab2)
 
         # Tab 3：进程与后台（开机启动 / 服务 / 运行中 dsh）
         tab3 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab3, text=" 进程与后台 ")
+        self.notebook.add(tab3, text=T(" 进程与后台 "))
         self._build_manage_tab(tab3)
 
         # 底部
         actions = ttk.Frame(main)
         actions.pack(fill=tk.X, pady=(10, 0))
-        ttk.Label(actions, text="提示：启动的是全新独立会话，不影响当前页面。", style="Sub.TLabel").pack(side=tk.LEFT)
-        ttk.Button(actions, text="编辑预设文件", command=self._open_presets_file).pack(side=tk.RIGHT, padx=(6, 0))
-        self.launch_btn = ttk.Button(actions, text="启动 DSH Web", style="Accent.TButton", command=self.launch)
+        ttk.Label(actions, text=T("提示：启动的是全新独立会话，不影响当前页面。"), style="Sub.TLabel").pack(side=tk.LEFT)
+        ttk.Button(actions, text=T("编辑预设文件"), command=self._open_presets_file).pack(side=tk.RIGHT, padx=(6, 0))
+        self.launch_btn = ttk.Button(actions, text=T("启动 DSH Web"), style="Accent.TButton", command=self.launch)
         self.launch_btn.pack(side=tk.RIGHT)
 
+    def _on_language_change(self, _event: Any = None) -> None:
+        """切换界面语言：保存选择、重算标题、重建整个界面。"""
+        new_lang = "en" if self.lang_var.get() == "English" else "zh"
+        set_language(new_lang)
+        self.title(APP_TITLE)
+        # 记录要保留的预设/筛选状态
+        sel = self._current_preset()
+        sel_name = sel.name if sel else None
+        for w in list(self.winfo_children()):
+            w.destroy()
+        self._build_ui()
+        if hasattr(self, "autostart_status_var"):
+            self._refresh_status()
+        self._populate_list()
+        if sel_name:
+            for i, preset in enumerate(self.presets):
+                if preset.name == sel_name and i in getattr(self, "_real_indices", []):
+                    pos = self._real_indices.index(i)
+                    self.preset_listbox.selection_clear(0, tk.END)
+                    self.preset_listbox.selection_set(pos)
+                    self._on_select()
+                    break
+        if not self.preset_listbox.curselection() and self.preset_listbox.size():
+            self.preset_listbox.selection_set(0)
+            self._on_select()
+
     def _build_launch_tab(self, parent: ttk.Frame) -> None:
-        detail = ttk.LabelFrame(parent, text="预设详情", padding=10)
+        detail = ttk.LabelFrame(parent, text=T("预设详情"), padding=10)
         detail.pack(fill=tk.X)
         self.name_var = tk.StringVar(value="—")
         ttk.Label(detail, textvariable=self.name_var, font=("Microsoft YaHei UI", 13, "bold")).pack(anchor=tk.W)
         self.desc_var = tk.StringVar(value="")
         ttk.Label(detail, textvariable=self.desc_var, wraplength=640, justify=tk.LEFT).pack(anchor=tk.W, pady=(6, 0))
 
-        cfg = ttk.LabelFrame(parent, text="启动配置", padding=10)
+        cfg = ttk.LabelFrame(parent, text=T("启动配置"), padding=10)
         cfg.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
         row = ttk.Frame(cfg)
         row.pack(fill=tk.X, pady=(0, 8))
@@ -766,43 +1031,43 @@ class LauncherApp(tk.Tk):
         self.profile_combo = ttk.Combobox(row, state="readonly", width=26)
         self.profile_combo.pack(side=tk.LEFT, padx=(4, 8))
         self.profile_combo.bind("<<ComboboxSelected>>", self._on_profile_change)
-        ttk.Button(row, text="刷新", command=self._refresh_profiles).pack(side=tk.LEFT)
+        ttk.Button(row, text=T("刷新"), command=self._refresh_profiles).pack(side=tk.LEFT)
 
         # 多实例端口配置行
         prow = ttk.Frame(cfg)
         prow.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(prow, text="端口：").pack(side=tk.LEFT)
+        ttk.Label(prow, text=T("端口：")).pack(side=tk.LEFT)
         self.port_var = tk.StringVar(value="")
         self.port_entry = ttk.Entry(prow, textvariable=self.port_var, width=14)
         self.port_entry.pack(side=tk.LEFT, padx=(2, 4))
         self.port_entry.bind("<KeyRelease>", self._on_port_input_change)
-        ttk.Button(prow, text="保存端口设置", command=self._save_port_setting).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(prow, text="恢复默认", command=self._reset_port).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(prow, text="自动空闲端口", command=self._use_auto_port).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Label(prow, text="留空=默认；auto=自动；改完点“保存端口设置”",
+        ttk.Button(prow, text=T("保存端口设置"), command=self._save_port_setting).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(prow, text=T("恢复默认"), command=self._reset_port).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(prow, text=T("自动空闲端口"), command=self._use_auto_port).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(prow, text=T("留空=默认；auto=自动；改完点“保存端口设置”"),
                   style="Sub.TLabel").pack(side=tk.LEFT)
 
         # 启动选项单独一行，避免被端口行的按钮挤出可视区
         orow = ttk.Frame(cfg)
         orow.pack(fill=tk.X, pady=(0, 8))
         self.no_open_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(orow, text="不自动打开浏览器窗口", variable=self.no_open_var,
+        ttk.Checkbutton(orow, text=T("不自动打开浏览器窗口"), variable=self.no_open_var,
                         command=self._on_launch_opt_change).pack(side=tk.LEFT, padx=(0, 16))
         self.show_console_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(orow, text="用可见 PowerShell 窗口启动（显示日志，窗口保持打开，便于手动关闭）",
+        ttk.Checkbutton(orow, text=T("用可见 PowerShell 窗口启动（显示日志，窗口保持打开，便于手动关闭）"),
                         variable=self.show_console_var,
                         command=self._on_launch_opt_change).pack(side=tk.LEFT)
 
-        ttk.Label(cfg, text="叠加的 patch 层（按顺序，后者覆盖前者）：").pack(anchor=tk.W, pady=(4, 4))
+        ttk.Label(cfg, text=T("叠加的 patch 层（按顺序，后者覆盖前者）：")).pack(anchor=tk.W, pady=(4, 4))
         self.patch_list = tk.Listbox(cfg, font=("Consolas", 9), height=4)
         self.patch_list.pack(fill=tk.X)
         pb = ttk.Frame(cfg)
         pb.pack(fill=tk.X, pady=(4, 8))
-        ttk.Button(pb, text="添加 patch…", command=self._add_patch).pack(side=tk.LEFT)
-        ttk.Button(pb, text="移除选中", command=self._remove_patch).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(pb, text="打开选中 patch", command=self._open_patch).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(pb, text=T("添加 patch…"), command=self._add_patch).pack(side=tk.LEFT)
+        ttk.Button(pb, text=T("移除选中"), command=self._remove_patch).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(pb, text=T("打开选中 patch"), command=self._open_patch).pack(side=tk.LEFT, padx=(4, 0))
 
-        ttk.Label(cfg, text="预览命令（只读）：").pack(anchor=tk.W, pady=(4, 4))
+        ttk.Label(cfg, text=T("预览命令（只读）：")).pack(anchor=tk.W, pady=(4, 4))
         self.cmd_text = tk.Text(cfg, height=4, font=("Consolas", 9), wrap=tk.WORD,
                                 background="#f5f5f5", relief=tk.SOLID, borderwidth=1)
         self.cmd_text.pack(fill=tk.BOTH, expand=True)
@@ -811,53 +1076,53 @@ class LauncherApp(tk.Tk):
     # ---- 进程与后台 Tab ----
     def _build_manage_tab(self, parent: ttk.Frame) -> None:
         if sys.platform != "win32":
-            ttk.Label(parent, text="进程 / 开机启动 / 服务管理仅支持 Windows。").pack(anchor=tk.W)
+            ttk.Label(parent, text=T("进程 / 开机启动 / 服务管理仅支持 Windows。")).pack(anchor=tk.W)
             return
 
         # 运行中的 dsh 进程
-        run_box = ttk.LabelFrame(parent, text="运行中的 DSH 进程", padding=10)
+        run_box = ttk.LabelFrame(parent, text=T("运行中的 DSH 进程"), padding=10)
         run_box.pack(fill=tk.BOTH, expand=True)
         cols = ("pid", "profile", "ports", "cmd")
         self.proc_tree = ttk.Treeview(run_box, columns=cols, show="headings", height=8)
         for key, label, width in (("pid", "PID", 70), ("profile", "Profile", 110),
-                                  ("ports", "端口", 110), ("cmd", "命令行", 620)):
+                                  ("ports", T("端口"), 110), ("cmd", T("命令行"), 620)):
             self.proc_tree.heading(key, text=label)
             self.proc_tree.column(key, width=width, anchor=tk.W)
         self.proc_tree.pack(fill=tk.BOTH, expand=True)
         pbtns = ttk.Frame(run_box)
         pbtns.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(pbtns, text="刷新进程列表", command=self._refresh_processes).pack(side=tk.LEFT)
-        ttk.Button(pbtns, text="强制停止选中", command=self._stop_selected_process).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(pbtns, text=T("刷新进程列表"), command=self._refresh_processes).pack(side=tk.LEFT)
+        ttk.Button(pbtns, text=T("强制停止选中"), command=self._stop_selected_process).pack(side=tk.LEFT, padx=(6, 0))
 
         # 开机启动
-        boot_box = ttk.LabelFrame(parent, text="开机启动（登录 Windows 后自动启动一个 dsh，无需管理员）", padding=10)
+        boot_box = ttk.LabelFrame(parent, text=T("开机启动（登录 Windows 后自动启动一个 dsh，无需管理员）"), padding=10)
         boot_box.pack(fill=tk.X, pady=(10, 0))
         self.autostart_status_var = tk.StringVar(value="")
         ttk.Label(boot_box, textvariable=self.autostart_status_var).pack(anchor=tk.W)
         bout = ttk.Frame(boot_box)
         bout.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(bout, text="启用（用当前预设）", command=self._enable_autostart).pack(side=tk.LEFT)
-        ttk.Button(bout, text="关闭开机启动", command=self._disable_autostart).pack(side=tk.LEFT, padx=(6, 0))
-        ttk.Label(boot_box, text="提示：改了预设的端口/浏览器选项后，重新点一次“启用”以刷新。",
+        ttk.Button(bout, text=T("启用（用当前预设）"), command=self._enable_autostart).pack(side=tk.LEFT)
+        ttk.Button(bout, text=T("关闭开机启动"), command=self._disable_autostart).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Label(boot_box, text=T("提示：改了预设的端口/浏览器选项后，重新点一次“启用”以刷新。"),
                   style="Sub.TLabel").pack(anchor=tk.W, pady=(6, 0))
 
         # Windows 服务
-        svc_box = ttk.LabelFrame(parent, text="Windows 服务（开机自启、后台常驻，需管理员 + pywin32）", padding=10)
+        svc_box = ttk.LabelFrame(parent, text=T("Windows 服务（开机自启、后台常驻，需管理员 + pywin32）"), padding=10)
         svc_box.pack(fill=tk.X, pady=(10, 0))
         self.svc_status_var = tk.StringVar(value="")
         ttk.Label(svc_box, textvariable=self.svc_status_var).pack(anchor=tk.W)
-        ttk.Label(svc_box, text="当前会话是否管理员：%s" % ("是" if is_admin() else "否（服务管理需“以管理员身份运行”本启动器）"),
+        ttk.Label(svc_box, text=T("当前会话是否管理员：%s") % (T("是") if is_admin() else T("否（服务管理需“以管理员身份运行”本启动器）")),
                   style="Sub.TLabel").pack(anchor=tk.W, pady=(4, 0))
         sbtns = ttk.Frame(svc_box)
         sbtns.pack(fill=tk.X, pady=(6, 0))
-        ttk.Button(sbtns, text="安装服务（用当前预设）", command=self._service_install).pack(side=tk.LEFT)
-        ttk.Button(sbtns, text="卸载服务", command=self._service_remove).pack(side=tk.LEFT, padx=(6, 0))
-        ttk.Button(sbtns, text="启动服务", command=lambda: self._service_ctl("start")).pack(side=tk.LEFT, padx=(6, 0))
-        ttk.Button(sbtns, text="停止服务", command=lambda: self._service_ctl("stop")).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(sbtns, text=T("安装服务（用当前预设）"), command=self._service_install).pack(side=tk.LEFT)
+        ttk.Button(sbtns, text=T("卸载服务"), command=self._service_remove).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(sbtns, text=T("启动服务"), command=lambda: self._service_ctl("start")).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(sbtns, text=T("停止服务"), command=lambda: self._service_ctl("stop")).pack(side=tk.LEFT, padx=(6, 0))
 
     def _refresh_status(self) -> None:
-        self.autostart_status_var.set("开机启动：已启用" if autostart_enabled() else "开机启动：未启用")
-        self.svc_status_var.set("服务状态：%s" % service_status())
+        self.autostart_status_var.set(T("开机启动：已启用") if autostart_enabled() else T("开机启动：未启用"))
+        self.svc_status_var.set(T("服务状态：%s") % service_status())
 
     def _refresh_processes(self) -> None:
         if not hasattr(self, "proc_tree"):
@@ -871,16 +1136,16 @@ class LauncherApp(tk.Tk):
                                                        d.get("Ports", ""), cmd))
         self._refresh_status()
         if not procs:
-            messagebox.showinfo(APP_TITLE, "未发现运行中的 dsh 进程。", parent=self)
+            messagebox.showinfo(APP_TITLE, T("未发现运行中的 dsh 进程。"), parent=self)
 
     def _stop_selected_process(self) -> None:
         sel = self.proc_tree.selection()
         if not sel:
-            messagebox.showinfo(APP_TITLE, "请先在列表里选中一个 dsh 进程。", parent=self)
+            messagebox.showinfo(APP_TITLE, T("请先在列表里选中一个 dsh 进程。"), parent=self)
             return
         pids = [self.proc_tree.item(i, "values")[0] for i in sel]
         names = ", ".join(str(p) for p in pids)
-        if not messagebox.askyesno(APP_TITLE, f"强制停止以下 dsh 进程（含其子进程）？\nPID: {names}", parent=self):
+        if not messagebox.askyesno(APP_TITLE, f"{T('强制停止以下 dsh 进程（含其子进程）？\nPID: ')}{names}", parent=self):
             return
         errs = []
         for pid in pids:
@@ -889,9 +1154,9 @@ class LauncherApp(tk.Tk):
                 errs.append(f"PID {pid}: {msg[:200]}")
         self._refresh_processes()
         if errs:
-            messagebox.showerror(APP_TITLE, "部分进程停止失败：\n" + "\n".join(errs), parent=self)
+            messagebox.showerror(APP_TITLE, T("部分进程停止失败：\n") + "\n".join(errs), parent=self)
         else:
-            messagebox.showinfo(APP_TITLE, "已强制停止选中的 dsh 进程。", parent=self)
+            messagebox.showinfo(APP_TITLE, T("已强制停止选中的 dsh 进程。"), parent=self)
 
     def _enable_autostart(self) -> None:
         preset = self._current_preset()
@@ -901,22 +1166,22 @@ class LauncherApp(tk.Tk):
         try:
             enable_autostart(preset.name, port, self.no_open_var.get())
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"启用开机启动失败：\n{exc}", parent=self)
+            messagebox.showerror(APP_TITLE, f"{T('启用开机启动失败：\n')}{exc}", parent=self)
             return
         self._refresh_status()
         messagebox.showinfo(APP_TITLE,
-            f"已启用开机启动：登录 Windows 后自动启动预设“{preset.name}”。\n\n"
-            "如需取消，点“关闭开机启动”。", parent=self)
+            f"{T('已启用开机启动：登录 Windows 后自动启动预设“')}{preset.name}”。\n\n"
+             + T("如需取消，点“关闭开机启动”。"), parent=self)
 
     def _disable_autostart(self) -> None:
         disable_autostart()
         self._refresh_status()
-        messagebox.showinfo(APP_TITLE, "已关闭开机启动。", parent=self)
+        messagebox.showinfo(APP_TITLE, T("已关闭开机启动。"), parent=self)
 
     def _require_admin(self) -> bool:
         if not is_admin():
             messagebox.showwarning(APP_TITLE,
-                "服务管理需要管理员权限。\n请关闭本启动器，右键“以管理员身份运行”后重试。", parent=self)
+                T("服务管理需要管理员权限。\n请关闭本启动器，右键“以管理员身份运行”后重试。"), parent=self)
             return False
         return True
 
@@ -931,9 +1196,9 @@ class LauncherApp(tk.Tk):
         ok, msg = service_install(preset.name, port, self.no_open_var.get())
         self._refresh_status()
         if ok:
-            messagebox.showinfo(APP_TITLE, "服务已安装并设为开机自动启动。\n可用“启动/停止服务”按钮控制。\n\n" + msg[:400], parent=self)
+            messagebox.showinfo(APP_TITLE, T("服务已安装并设为开机自动启动。\n可用“启动/停止服务”按钮控制。\n\n") + msg[:400], parent=self)
         else:
-            messagebox.showerror(APP_TITLE, "安装服务失败：\n" + msg, parent=self)
+            messagebox.showerror(APP_TITLE, T("安装服务失败：\n") + msg, parent=self)
 
     def _service_remove(self) -> None:
         if not self._require_admin():
@@ -941,9 +1206,9 @@ class LauncherApp(tk.Tk):
         ok, msg = service_remove()
         self._refresh_status()
         if ok:
-            messagebox.showinfo(APP_TITLE, "服务已卸载。", parent=self)
+            messagebox.showinfo(APP_TITLE, T("服务已卸载。"), parent=self)
         else:
-            messagebox.showerror(APP_TITLE, "卸载服务失败：\n" + msg, parent=self)
+            messagebox.showerror(APP_TITLE, T("卸载服务失败：\n") + msg, parent=self)
 
     def _service_ctl(self, action: str) -> None:
         if not self._require_admin():
@@ -951,51 +1216,51 @@ class LauncherApp(tk.Tk):
         ok, msg = service_control(action)
         self._refresh_status()
         if ok:
-            messagebox.showinfo(APP_TITLE, f"服务已{'启动' if action == 'start' else '停止'}。", parent=self)
+            messagebox.showinfo(APP_TITLE, f"{T('服务已')}{T('启动') if action == 'start' else T('停止')}。", parent=self)
         else:
-            messagebox.showerror(APP_TITLE, f"服务{action}失败：\n{msg}", parent=self)
+            messagebox.showerror(APP_TITLE, f"{T('服务')}{action}{T('失败：\n')}{msg}", parent=self)
 
     def _build_plugins_tab(self, parent: ttk.Frame) -> None:
         # 第一行：搜索 + 来源过滤 + 状态过滤 + 排序 + 扫描
         filt = ttk.Frame(parent)
         filt.pack(fill=tk.X, pady=(0, 4))
-        ttk.Label(filt, text="搜索：").pack(side=tk.LEFT)
+        ttk.Label(filt, text=T("搜索：")).pack(side=tk.LEFT)
         self.plugin_search_var = tk.StringVar()
         self.plugin_search_var.trace_add("write", lambda *_: self._populate_plugin_tree())
         ttk.Entry(filt, textvariable=self.plugin_search_var, width=22).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(filt, text="来源：").pack(side=tk.LEFT)
-        self.source_filter_var = tk.StringVar(value="全部")
+        ttk.Label(filt, text=T("来源：")).pack(side=tk.LEFT)
+        self.source_filter_var = tk.StringVar(value=disp_key("全部"))
         self.source_combo = ttk.Combobox(filt, textvariable=self.source_filter_var,
-                                         values=["全部"], state="readonly", width=14)
+                                         values=disp_options(["全部"]), state="readonly", width=14)
         self.source_combo.pack(side=tk.LEFT, padx=(2, 10))
         self.source_combo.bind("<<ComboboxSelected>>", lambda _e: self._populate_plugin_tree())
-        ttk.Label(filt, text="状态：").pack(side=tk.LEFT)
-        self.status_filter_var = tk.StringVar(value="全部")
-        ttk.Combobox(filt, textvariable=self.status_filter_var, values=["全部", "仅启用", "仅禁用"],
-                     state="readonly", width=9).pack(side=tk.LEFT, padx=(2, 10))
+        ttk.Label(filt, text=T("状态：")).pack(side=tk.LEFT)
+        self.status_filter_var = tk.StringVar(value=disp_key("全部"))
+        ttk.Combobox(filt, textvariable=self.status_filter_var, values=disp_options(STATUS_KEYS),
+                     state="readonly", width=12).pack(side=tk.LEFT, padx=(2, 10))
         self.status_filter_var.trace_add("write", lambda *_: self._populate_plugin_tree())
-        ttk.Label(filt, text="排序：").pack(side=tk.LEFT)
-        self.sort_var = tk.StringVar(value="ID")
-        self.sort_combo = ttk.Combobox(filt, textvariable=self.sort_var, values=["ID", "来源包", "来源", "状态"],
-                                       state="readonly", width=9)
+        ttk.Label(filt, text=T("排序：")).pack(side=tk.LEFT)
+        self.sort_var = tk.StringVar(value=disp_key("ID"))
+        self.sort_combo = ttk.Combobox(filt, textvariable=self.sort_var, values=disp_options(SORT_KEYS),
+                                       state="readonly", width=12)
         self.sort_combo.pack(side=tk.LEFT, padx=(2, 8))
         self.sort_combo.bind("<<ComboboxSelected>>", self._on_sort_change)
-        ttk.Button(filt, text="重新扫描", command=self._scan_plugins).pack(side=tk.RIGHT)
+        ttk.Button(filt, text=T("重新扫描"), command=self._scan_plugins).pack(side=tk.RIGHT)
 
         # 第二行：提示 + 快捷筛选按钮 + 计数
         hint = ttk.Frame(parent)
         hint.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(hint, text="点“启用”列切换，保存后生成到该预设的自定义 patch；双击某行查看说明/发布页",
+        ttk.Label(hint, text=T("点“启用”列切换，保存后生成到该预设的自定义 patch；双击某行查看说明/发布页"),
                   style="Sub.TLabel").pack(side=tk.LEFT)
         # 批量操作：只作用于当前筛选/排序后“显示出来”的插件，隐藏的不受影响
         batch = ttk.Frame(parent)
         batch.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(batch, text="批量（仅当前显示项）：", style="Sub.TLabel").pack(side=tk.LEFT)
-        ttk.Button(batch, text="全部启用", command=lambda: self._batch_enable(True)).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(batch, text="全部禁用", command=lambda: self._batch_enable(False)).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(hint, text="仅看已禁用", command=lambda: self._quick_filter("仅禁用")).pack(side=tk.RIGHT, padx=(4, 0))
-        ttk.Button(hint, text="仅看已启用", command=lambda: self._quick_filter("仅启用")).pack(side=tk.RIGHT, padx=(4, 0))
-        ttk.Button(hint, text="全部插件", command=lambda: self._quick_filter("全部")).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Label(batch, text=T("批量（仅当前显示项）："), style="Sub.TLabel").pack(side=tk.LEFT)
+        ttk.Button(batch, text=T("全部启用"), command=lambda: self._batch_enable(True)).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(batch, text=T("全部禁用"), command=lambda: self._batch_enable(False)).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(hint, text=T("仅看已禁用"), command=lambda: self._quick_filter("仅禁用")).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(hint, text=T("仅看已启用"), command=lambda: self._quick_filter("仅启用")).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(hint, text=T("全部插件"), command=lambda: self._quick_filter("全部")).pack(side=tk.RIGHT, padx=(4, 0))
 
         panes = ttk.PanedWindow(parent, orient=tk.HORIZONTAL)
         panes.pack(fill=tk.BOTH, expand=True)
@@ -1004,10 +1269,10 @@ class LauncherApp(tk.Tk):
         panes.add(tree_frame, weight=3)
         columns = ("enabled", "id", "package", "source")
         self.plugin_tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="browse")
-        self.plugin_tree.heading("enabled", text="启用", command=lambda: self._sort_by_column("enabled"))
-        self.plugin_tree.heading("id", text="插件 ID", command=lambda: self._sort_by_column("id"))
-        self.plugin_tree.heading("package", text="来源包", command=lambda: self._sort_by_column("package"))
-        self.plugin_tree.heading("source", text="来源", command=lambda: self._sort_by_column("source"))
+        self.plugin_tree.heading("enabled", text=T("启用"), command=lambda: self._sort_by_column("enabled"))
+        self.plugin_tree.heading("id", text=T("插件 ID"), command=lambda: self._sort_by_column("id"))
+        self.plugin_tree.heading("package", text=disp_key("来源包"), command=lambda: self._sort_by_column("package"))
+        self.plugin_tree.heading("source", text=disp_key("来源"), command=lambda: self._sort_by_column("source"))
         self.plugin_tree.column("enabled", width=50, anchor=tk.CENTER)
         self.plugin_tree.column("id", width=190, anchor=tk.W)
         self.plugin_tree.column("package", width=210, anchor=tk.W)
@@ -1020,9 +1285,9 @@ class LauncherApp(tk.Tk):
         self.plugin_tree.bind("<<TreeviewSelect>>", lambda _e: self._on_plugin_select())
         self.plugin_tree.bind("<Double-Button-1>", self._on_plugin_double_click)
 
-        info = ttk.LabelFrame(panes, text="插件说明", padding=10)
+        info = ttk.LabelFrame(panes, text=T("插件说明"), padding=10)
         panes.add(info, weight=2)
-        self.plugin_title = tk.StringVar(value="未选择插件")
+        self.plugin_title = tk.StringVar(value=T("未选择插件"))
         ttk.Label(info, textvariable=self.plugin_title, font=("Microsoft YaHei UI", 11, "bold"),
                   wraplength=300, justify=tk.LEFT).pack(anchor=tk.W)
         self.plugin_desc = tk.StringVar(value="")
@@ -1033,18 +1298,18 @@ class LauncherApp(tk.Tk):
                                    cursor="hand2", wraplength=300)
         self.home_link.pack(anchor=tk.W, pady=(12, 0))
         self.home_link.bind("<Button-1>", lambda _e: self._open_homepage())
-        ttk.Label(info, text="（点击链接打开发布页 / README）", style="Sub.TLabel").pack(anchor=tk.W, pady=(2, 0))
+        ttk.Label(info, text=T("（点击链接打开发布页 / README）"), style="Sub.TLabel").pack(anchor=tk.W, pady=(2, 0))
         edit_frame = ttk.Frame(info)
         edit_frame.pack(fill=tk.X, pady=(16, 0))
-        ttk.Button(edit_frame, text="编辑说明/链接…", command=self._edit_meta).pack(side=tk.LEFT)
-        ttk.Button(edit_frame, text="恢复自动获取", command=self._reset_meta).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(edit_frame, text=T("编辑说明/链接…"), command=self._edit_meta).pack(side=tk.LEFT)
+        ttk.Button(edit_frame, text=T("恢复自动获取"), command=self._reset_meta).pack(side=tk.LEFT, padx=(4, 0))
 
         save_bar = ttk.Frame(parent)
         save_bar.pack(fill=tk.X, pady=(10, 0))
-        ttk.Label(save_bar, text="配置名：", style="Sub.TLabel").pack(side=tk.LEFT)
+        ttk.Label(save_bar, text=T("配置名："), style="Sub.TLabel").pack(side=tk.LEFT)
         self.config_name_var = tk.StringVar(value="我的配置")
         ttk.Entry(save_bar, textvariable=self.config_name_var, width=20).pack(side=tk.LEFT, padx=(4, 8))
-        ttk.Button(save_bar, text="保存为长期配置并用于当前预设", command=self._save_plugin_config).pack(side=tk.LEFT)
+        ttk.Button(save_bar, text=T("保存为长期配置并用于当前预设"), command=self._save_plugin_config).pack(side=tk.LEFT)
 
     # ---- 预设列表 ----
     def _clear_search(self) -> None:
@@ -1074,7 +1339,7 @@ class LauncherApp(tk.Tk):
         if not preset:
             return
         self.name_var.set(preset.name)
-        self.desc_var.set(preset.description or "（无说明）")
+        self.desc_var.set(preset.description or T("（无说明）"))
         names = [p.name for p in self.profiles] or ["web"]
         if preset.profile not in names:
             names.append(preset.profile)
@@ -1086,10 +1351,10 @@ class LauncherApp(tk.Tk):
         self.patch_list.delete(0, tk.END)
         for raw in preset.patches:
             path = resolve_patch(raw)
-            display = patch_ref_display(raw) + ("" if path else "  （文件不存在）")
+            display = patch_ref_display(raw) + ("" if path else T("  （文件不存在）"))
             self.patch_list.insert(tk.END, display)
         self._refresh_cmd()
-        self.config_name_var.set(f"{preset.name} - 插件配置")
+        self.config_name_var.set(f"{preset.name}{T(' - 插件配置')}")
         self._scan_plugins()
 
     def _on_profile_change(self, _e: Any = None) -> None:
@@ -1101,7 +1366,7 @@ class LauncherApp(tk.Tk):
 
     def _refresh_profiles(self) -> None:
         self.profiles = discover_profiles()
-        messagebox.showinfo(APP_TITLE, f"已刷新，发现 {len(self.profiles)} 个 profile。")
+        messagebox.showinfo(APP_TITLE, f"{T('已刷新，发现 ')}{len(self.profiles)}{T(' 个 profile。')}")
         self._on_select()
 
     def _current_patch_refs(self) -> List[str]:
@@ -1127,21 +1392,21 @@ class LauncherApp(tk.Tk):
         """保存端口到当前预设；留空即恢复默认端口（3080），可正常保存。"""
         preset = self._current_preset()
         if not preset:
-            messagebox.showinfo(APP_TITLE, "请先选择一个预设。")
+            messagebox.showinfo(APP_TITLE, T("请先选择一个预设。"))
             return
         raw = self.port_var.get().strip()
         # 校验：除留空 / auto 外必须是 1-65535 的合法端口
         if raw and raw.lower() != "auto":
             if not raw.isdigit() or not (1 <= int(raw) <= 65535):
-                messagebox.showwarning(APP_TITLE, "端口必须是 1-65535 的数字，或留空（默认），或 auto。")
+                messagebox.showwarning(APP_TITLE, T("端口必须是 1-65535 的数字，或留空（默认），或 auto。"))
                 return
         value = raw.lower() if raw.lower() == "auto" else raw
         self.port_var.set(value)
         preset.port = value
         save_presets(self.presets)
         self._refresh_cmd()
-        label = "默认端口（3080）" if not value else ("自动空闲端口" if value == "auto" else f"固定端口 {value}")
-        messagebox.showinfo(APP_TITLE, f"已保存：{label}\n预设“{preset.name}”的端口设置已持久化。")
+        label = T("默认端口（3080）") if not value else (T("自动空闲端口") if value == "auto" else f"{T('固定端口 ')}{value}")
+        messagebox.showinfo(APP_TITLE, f"{T('已保存：')}{label}{T('\n预设“')}{preset.name}{T('”的端口设置已持久化。')}")
 
     def _reset_port(self) -> None:
         """一键恢复默认端口并保存。"""
@@ -1182,7 +1447,7 @@ class LauncherApp(tk.Tk):
         preset = self._current_preset()
         if not preset:
             return
-        path = filedialog.askopenfilename(title="选择 patch 文件", filetypes=[("YAML", "*.yml *.yaml"), ("所有文件", "*.*")],
+        path = filedialog.askopenfilename(title=T("选择 patch 文件"), filetypes=[("YAML", "*.yml *.yaml"), (T("所有文件"), "*.*")],
                                           initialdir=HERE)
         if path:
             preset.patches.append(os.path.abspath(path))
@@ -1203,7 +1468,7 @@ class LauncherApp(tk.Tk):
             return
         path = resolve_patch(preset.patches[sel[0]])
         if not path:
-            messagebox.showwarning(APP_TITLE, "该 patch 文件不存在。")
+            messagebox.showwarning(APP_TITLE, T("该 patch 文件不存在。"))
             return
         self._open_file(path)
 
@@ -1222,7 +1487,7 @@ class LauncherApp(tk.Tk):
             with open(PLUGIN_META_FILE, "w", encoding="utf-8") as fh:
                 json.dump(self._meta_override, fh, ensure_ascii=False, indent=2)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"保存说明失败：\n{exc}")
+            messagebox.showerror(APP_TITLE, f"{T('保存说明失败：\n')}{exc}")
 
     def _scan_plugins(self) -> None:
         profile_name = self.profile_combo.get() or "web"
@@ -1237,10 +1502,10 @@ class LauncherApp(tk.Tk):
         self._plugin_cache = {p.pid: p for p in plugins}
         # 动态更新来源下拉（保留当前选择，若已失效则回到“全部”）
         sources = sorted({p.source for p in plugins if p.source}) or ["bundle"]
-        values = ["全部"] + sources
-        self.source_combo.configure(values=values)
-        if self.source_filter_var.get() not in values:
-            self.source_filter_var.set("全部")
+        keys = ["全部"] + sources
+        self.source_combo.configure(values=disp_options(keys))
+        if key_from_disp(self.source_filter_var.get()) not in keys:
+            self.source_filter_var.set(disp_key("全部"))
         self._sort_reverse = False
         self._sort_key = "id"
         self._populate_plugin_tree()
@@ -1253,8 +1518,8 @@ class LauncherApp(tk.Tk):
         """
         cache: Dict[str, PluginInfo] = getattr(self, "_plugin_cache", {})
         keyword = self.plugin_search_var.get().strip().lower() if hasattr(self, "plugin_search_var") else ""
-        source = self.source_filter_var.get() if hasattr(self, "source_filter_var") else "全部"
-        status = self.status_filter_var.get() if hasattr(self, "status_filter_var") else "全部"
+        source = key_from_disp(self.source_filter_var.get()) if hasattr(self, "source_filter_var") else "全部"
+        status = key_from_disp(self.status_filter_var.get()) if hasattr(self, "status_filter_var") else "全部"
 
         rows: List[PluginInfo] = []
         for p in cache.values():
@@ -1274,16 +1539,16 @@ class LauncherApp(tk.Tk):
         """把当前显示出来的插件全部设为启用/禁用；隐藏的插件不动。"""
         rows = self._visible_plugins()
         if not rows:
-            messagebox.showinfo(APP_TITLE, "当前筛选条件下没有显示的插件，无可操作项。")
+            messagebox.showinfo(APP_TITLE, T("当前筛选条件下没有显示的插件，无可操作项。"))
             return
         for p in rows:
             p.enabled = enabled
             if self.plugin_tree.exists(p.pid):
                 self.plugin_tree.set(p.pid, "enabled", "✓" if enabled else "✗")
         self._populate_plugin_tree()
-        verb = "启用" if enabled else "禁用"
-        messagebox.showinfo(APP_TITLE, f"已将当前显示的 {len(rows)} 个插件全部设为{verb}。\n\n"
-                                       "隐藏的插件未改动；记得点下方“保存为长期配置”才会写入 patch。")
+        verb = T("启用") if enabled else T("禁用")
+        messagebox.showinfo(APP_TITLE, f"{T('已将当前显示的 ')}{len(rows)}{T(' 个插件全部设为')}{verb}。\n\n"
+                                        + T("隐藏的插件未改动；记得点下方“保存为长期配置”才会写入 patch。"))
 
     def _populate_plugin_tree(self) -> None:
         """按搜索关键字 / 来源 / 状态过滤并排序后重建列表。"""
@@ -1310,16 +1575,16 @@ class LauncherApp(tk.Tk):
                                     values=("✓" if p.enabled else "✗", p.pid, p.package or "—", p.source))
         shown = len(rows)
         total = len(getattr(self, "_plugin_cache", {}))
-        title = f"显示 {shown} / {total} 个插件/功能"
+        title = f"{T('显示 ')}{shown} / {total}{T(' 个插件/功能')}"
         if shown != total:
-            title += f"（✓ {sum(1 for p in rows if p.enabled)} 启用 / ✗ {sum(1 for p in rows if not p.enabled)} 禁用）"
+            title += f"（✓ {sum(1 for p in rows if p.enabled)}{T(' 启用 / ✗ ')}{sum(1 for p in rows if not p.enabled)}{T(' 禁用）')}"
         self.plugin_title.set(title)
         sel = self.plugin_tree.selection()
         if sel:
             self._on_plugin_select()
 
     def _quick_filter(self, status: str) -> None:
-        self.status_filter_var.set(status)
+        self.status_filter_var.set(disp_key(status))
         self._populate_plugin_tree()
 
     def _sort_by_column(self, col: str) -> None:
@@ -1330,12 +1595,12 @@ class LauncherApp(tk.Tk):
         else:
             self._sort_reverse = False
         self._sort_key = key
-        self.sort_var.set({"enabled": "状态", "id": "ID", "package": "来源包", "source": "来源"}[key])
+        self.sort_var.set(disp_key({"enabled": "状态", "id": "ID", "package": "来源包", "source": "来源"}[key]))
         self._populate_plugin_tree()
 
     def _on_sort_change(self, _event: Any = None) -> None:
         label_to_key = {"ID": "id", "来源包": "package", "来源": "source", "状态": "enabled"}
-        self._sort_key = label_to_key.get(self.sort_var.get(), "id")
+        self._sort_key = label_to_key.get(key_from_disp(self.sort_var.get()), "id")
         self._populate_plugin_tree()
 
     def _on_plugin_double_click(self, event: tk.Event) -> None:
@@ -1379,39 +1644,39 @@ class LauncherApp(tk.Tk):
         self.plugin_title.set(f"{plugin.pid}")
         extra = []
         if plugin.package:
-            extra.append(f"来源包：{plugin.package}")
+            extra.append(f"{T('来源包：')}{plugin.package}")
         if plugin.source:
-            extra.append(f"来源：{plugin.source}")
-        extra.append(f"当前：{'启用' if plugin.enabled else '禁用'}")
-        self.plugin_desc.set((plugin.description or "（暂无描述，可点下方按钮自行补充）") + "\n\n" + " · ".join(extra))
-        self.home_link_var.set(plugin.homepage or "（暂无发布页链接，可点下方按钮补充）")
+            extra.append(f"{T('来源：')}{plugin.source}")
+        extra.append(f"{T('当前：')}{T('启用') if plugin.enabled else T('禁用')}")
+        self.plugin_desc.set((plugin.description or T("（暂无描述，可点下方按钮自行补充）")) + "\n\n" + " · ".join(extra))
+        self.home_link_var.set(plugin.homepage or T("（暂无发布页链接，可点下方按钮补充）"))
 
     def _open_homepage(self) -> None:
         url = self.home_link_var.get()
         if url.startswith("http"):
             self._open_url(url)
         else:
-            messagebox.showinfo(APP_TITLE, "该插件没有可用发布页链接。")
+            messagebox.showinfo(APP_TITLE, T("该插件没有可用发布页链接。"))
 
     def _edit_meta(self) -> None:
         sel = self.plugin_tree.selection()
         if not sel:
-            messagebox.showinfo(APP_TITLE, "请先选择一个插件。")
+            messagebox.showinfo(APP_TITLE, T("请先选择一个插件。"))
             return
         pid = sel[0]
         plugin = self._plugin_cache[pid]
         dlg = tk.Toplevel(self)
-        dlg.title(f"编辑说明 - {pid}")
+        dlg.title(f"{T('编辑说明 - ')}{pid}")
         dlg.geometry("560x300")
         dlg.transient(self)
         dlg.grab_set()
-        ttk.Label(dlg, text="描述：").pack(anchor=tk.W, padx=12, pady=(12, 2))
+        ttk.Label(dlg, text=T("描述：")).pack(anchor=tk.W, padx=12, pady=(12, 2))
         desc = tk.StringVar(value=self._meta_override.get(pid, {}).get("description", plugin.description))
         ttk.Entry(dlg, textvariable=desc, width=70).pack(fill=tk.X, padx=12)
-        ttk.Label(dlg, text="发布页 / README 链接：").pack(anchor=tk.W, padx=12, pady=(10, 2))
+        ttk.Label(dlg, text=T("发布页 / README 链接：")).pack(anchor=tk.W, padx=12, pady=(10, 2))
         home = tk.StringVar(value=self._meta_override.get(pid, {}).get("homepage", plugin.homepage))
         ttk.Entry(dlg, textvariable=home, width=70).pack(fill=tk.X, padx=12)
-        ttk.Label(dlg, text="（留空并保存可恢复自动获取的值）", style="Sub.TLabel").pack(anchor=tk.W, padx=12, pady=(4, 0))
+        ttk.Label(dlg, text=T("（留空并保存可恢复自动获取的值）"), style="Sub.TLabel").pack(anchor=tk.W, padx=12, pady=(4, 0))
 
         def save() -> None:
             entry = self._meta_override.setdefault(pid, {})
@@ -1420,9 +1685,9 @@ class LauncherApp(tk.Tk):
             self._save_meta_override()
             dlg.destroy()
             self._scan_plugins()
-            messagebox.showinfo(APP_TITLE, "说明已保存。", parent=self)
+            messagebox.showinfo(APP_TITLE, T("说明已保存。"), parent=self)
 
-        ttk.Button(dlg, text="保存", command=save).pack(pady=18)
+        ttk.Button(dlg, text=T("保存"), command=save).pack(pady=18)
 
     def _reset_meta(self) -> None:
         sel = self.plugin_tree.selection()
@@ -1446,14 +1711,14 @@ class LauncherApp(tk.Tk):
             for p in cache.values()
         ]
         comment = (
-            "# 由 DSH Web 配置启动器生成 —— 插件启用/禁用配置\n"
-            f"# 配置名：{name}    生成时间：{datetime.now():%Y-%m-%d %H:%M:%S}\n"
-            "# 勾选状态见下方 disabled：false=启用，true=禁用\n"
+            T("# 由 DSH Web 配置启动器生成 —— 插件启用/禁用配置\n")
+             + f"{T('# 配置名：')}{name}{T('    生成时间：')}{datetime.now():%Y-%m-%d %H:%M:%S}\n"
+             + T("# 勾选状态见下方 disabled：false=启用，true=禁用\n")
         )
         try:
             write_patch(path, payload, comment)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"保存配置失败：\n{exc}")
+            messagebox.showerror(APP_TITLE, f"{T('保存配置失败：\n')}{exc}")
             return
 
         # 若当前预设已引用同名旧配置则替换，否则追加
@@ -1466,11 +1731,11 @@ class LauncherApp(tk.Tk):
         save_presets(self.presets)
         self._on_select()
         messagebox.showinfo(APP_TITLE,
-                            f"配置“{name}”已保存并长期存储：\n{path}\n\n已挂到预设“{preset.name}”，下次启动自动叠加。")
+                            f"{T('配置“')}{name}{T('”已保存并长期存储：\n')}{path}{T('\n\n已挂到预设“')}{preset.name}{T('”，下次启动自动叠加。')}")
 
     # ---- 预设管理 ----
     def _new_preset(self) -> None:
-        self._preset_dialog("新建预设", Preset("新预设", "", self.profile_combo.get() or "web", []))
+        self._preset_dialog(T("新建预设"), Preset(T("新预设"), "", self.profile_combo.get() or "web", []))
 
     def _copy_preset(self) -> None:
         src = self._current_preset()
@@ -1479,7 +1744,7 @@ class LauncherApp(tk.Tk):
             copy_port = src.port
             if copy_port and copy_port.lower() != "auto" and copy_port.isdigit():
                 copy_port = ""  # 固定端口副本默认留空，提示用户重新指定
-            self._preset_dialog("复制预设", Preset(src.name + " - 副本", src.description, src.profile,
+            self._preset_dialog(T("复制预设"), Preset(src.name + T(" - 副本"), src.description, src.profile,
                                                    list(src.patches), copy_port, src.no_open, src.show_console))
 
     def _delete_preset(self) -> None:
@@ -1487,9 +1752,9 @@ class LauncherApp(tk.Tk):
         if not preset:
             return
         if len(self.presets) <= 1:
-            messagebox.showwarning(APP_TITLE, "至少保留一个预设。")
+            messagebox.showwarning(APP_TITLE, T("至少保留一个预设。"))
             return
-        if messagebox.askyesno(APP_TITLE, f"确定删除预设“{preset.name}”？（不会删除 patch 文件）"):
+        if messagebox.askyesno(APP_TITLE, f"{T('确定删除预设“')}{preset.name}{T('”？（不会删除 patch 文件）')}"):
             self.presets.remove(preset)
             save_presets(self.presets)
             self._populate_list()
@@ -1501,10 +1766,10 @@ class LauncherApp(tk.Tk):
         dlg.geometry("500x320")
         dlg.transient(self)
         dlg.grab_set()
-        ttk.Label(dlg, text="名称：").pack(anchor=tk.W, padx=12, pady=(12, 2))
+        ttk.Label(dlg, text=T("名称：")).pack(anchor=tk.W, padx=12, pady=(12, 2))
         name = tk.StringVar(value=preset.name)
         ttk.Entry(dlg, textvariable=name, width=60).pack(fill=tk.X, padx=12)
-        ttk.Label(dlg, text="说明：").pack(anchor=tk.W, padx=12, pady=(10, 2))
+        ttk.Label(dlg, text=T("说明：")).pack(anchor=tk.W, padx=12, pady=(10, 2))
         desc = tk.StringVar(value=preset.description)
         ttk.Entry(dlg, textvariable=desc, width=60).pack(fill=tk.X, padx=12)
         ttk.Label(dlg, text="Profile：").pack(anchor=tk.W, padx=12, pady=(10, 2))
@@ -1514,7 +1779,7 @@ class LauncherApp(tk.Tk):
         def save() -> None:
             n = name.get().strip()
             if not n:
-                messagebox.showwarning(APP_TITLE, "请填写名称。", parent=dlg)
+                messagebox.showwarning(APP_TITLE, T("请填写名称。"), parent=dlg)
                 return
             preset.name, preset.description, preset.profile = n, desc.get().strip(), prof.get()
             # 保留 dialog 带入的 port/no_open（若有）
@@ -1529,7 +1794,7 @@ class LauncherApp(tk.Tk):
                     break
             self._on_select()
 
-        ttk.Button(dlg, text="保存", command=save).pack(pady=18)
+        ttk.Button(dlg, text=T("保存"), command=save).pack(pady=18)
 
     def _open_presets_file(self) -> None:
         if not os.path.isfile(PRESETS_FILE):
@@ -1544,7 +1809,7 @@ class LauncherApp(tk.Tk):
             else:
                 subprocess.run(["xdg-open", path], check=False)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"无法打开文件：\n{exc}")
+            messagebox.showerror(APP_TITLE, f"{T('无法打开文件：\n')}{exc}")
 
     def _open_url(self, url: str) -> None:
         try:
@@ -1554,7 +1819,7 @@ class LauncherApp(tk.Tk):
                 import webbrowser
                 webbrowser.open(url)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"无法打开链接：\n{exc}")
+            messagebox.showerror(APP_TITLE, f"{T('无法打开链接：\n')}{exc}")
 
     # ---- 启动 ----
     def launch(self) -> None:
@@ -1563,7 +1828,7 @@ class LauncherApp(tk.Tk):
             return
         dsh_exe, is_electron = find_dsh()
         if not dsh_exe:
-            messagebox.showerror(APP_TITLE, "未在 PATH 中找到 dsh 命令。\n请确认 DSH CLI 已安装并加入 PATH，或从能运行 dsh 的终端启动本工具。")
+            messagebox.showerror(APP_TITLE, T("未在 PATH 中找到 dsh 命令。\n请确认 DSH CLI 已安装并加入 PATH，或从能运行 dsh 的终端启动本工具。"))
             return
         profile = self.profile_combo.get() or preset.profile
         patches = self._current_patch_refs()
@@ -1575,8 +1840,8 @@ class LauncherApp(tk.Tk):
         no_open = self.no_open_var.get() if hasattr(self, "no_open_var") else False
         if is_electron and (port or no_open):
             messagebox.showwarning(APP_TITLE,
-                "当前 PATH 中的 dsh 是桌面版包装器，不支持自定义端口 / 不打开浏览器选项。\n"
-                "这些设置可能被忽略。建议安装真实的 DSH CLI 并放在 PATH 靠前位置。")
+                T("当前 PATH 中的 dsh 是桌面版包装器，不支持自定义端口 / 不打开浏览器选项。\n")
+                 + T("这些设置可能被忽略。建议安装真实的 DSH CLI 并放在 PATH 靠前位置。"))
         cmd = build_command(profile, patches, port, no_open)
         # 端口占用预检：dsh 默认 3080，多个实例争同一端口会静默失败
         effective_port = 3080 if (not port or port.lower() == "auto") else None
@@ -1586,10 +1851,10 @@ class LauncherApp(tk.Tk):
             from tkinter import simpledialog
             choice = messagebox.askyesnocancel(
                 APP_TITLE,
-                f"端口 {effective_port} 已被占用（可能已有 dsh 实例在跑）。\n\n"
-                "· 是(Y)：换一个自动空闲端口启动\n"
-                "· 否(N)：仍用该端口启动（可能失败）\n"
-                "· 取消：不启动")
+                f"{T('端口 ')}{effective_port}{T(' 已被占用（可能已有 dsh 实例在跑）。\n\n')}"
+                 + T("· 是(Y)：换一个自动空闲端口启动\n")
+                 + T("· 否(N)：仍用该端口启动（可能失败）\n")
+                 + T("· 取消：不启动"))
             if choice is None:
                 return
             if choice:
@@ -1605,8 +1870,8 @@ class LauncherApp(tk.Tk):
         cmd[0] = dsh_exe
         missing = [raw for raw in patches if resolve_patch(raw) is None]
         if missing:
-            ok = messagebox.askyesno(APP_TITLE, "以下 patch 未找到，仍要继续吗？\n\n" + "\n".join(missing)
-                                     + "\n\n原样传给 dsh 可能导致启动失败。")
+            ok = messagebox.askyesno(APP_TITLE, T("以下 patch 未找到，仍要继续吗？\n\n") + "\n".join(missing)
+                                     + T("\n\n原样传给 dsh 可能导致启动失败。"))
             if not ok:
                 return
         show_console = self.show_console_var.get() if hasattr(self, "show_console_var") else False
@@ -1626,19 +1891,19 @@ class LauncherApp(tk.Tk):
                 subprocess.Popen(cmd, cwd=HERE, creationflags=flags)
             log = os.path.join(HERE, "launch_history.log")
             with open(log, "a", encoding="utf-8") as fh:
-                mode = "PowerShell窗口" if show_console else "独立控制台"
+                mode = T("PowerShell窗口") if show_console else T("独立控制台")
                 fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  [{mode}]  {subprocess.list2cmdline(cmd)}\n")
-            port_hint = f"，端口 {port}" if port else "（默认 3080）"
+            port_hint = f"{T('，端口 ')}{port}" if port else T("（默认 3080）")
             if show_console:
                 messagebox.showinfo(APP_TITLE,
-                    f"已在新 PowerShell 窗口启动 DSH Web{port_hint}。\n\n"
-                    "窗口会保持打开，可查看日志；关闭该窗口即停止这个 dsh 实例。")
+                    f"{T('已在新 PowerShell 窗口启动 DSH Web')}{port_hint}。\n\n"
+                     + T("窗口会保持打开，可查看日志；关闭该窗口即停止这个 dsh 实例。"))
             else:
                 messagebox.showinfo(APP_TITLE,
-                    f"已启动 DSH Web 会话{port_hint}。\n请查看新打开的控制台/浏览器窗口。\n\n"
-                    "若没看到浏览器或怀疑启动失败，请在上方勾选“用可见 PowerShell 窗口启动”后重试，以查看具体错误。")
+                    f"{T('已启动 DSH Web 会话')}{port_hint}{T('。\n请查看新打开的控制台/浏览器窗口。\n\n')}"
+                     + T("若没看到浏览器或怀疑启动失败，请在上方勾选“用可见 PowerShell 窗口启动”后重试，以查看具体错误。"))
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"启动失败：\n{exc}")
+            messagebox.showerror(APP_TITLE, f"{T('启动失败：\n')}{exc}")
 
 
 def run_preset_headless(name: str, port: str = "", no_open: bool = True) -> None:
