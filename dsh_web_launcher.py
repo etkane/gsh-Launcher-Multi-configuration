@@ -48,6 +48,8 @@ class Preset:
     # port="" 用 dsh 默认端口；"auto" 让 OS 分配空闲端口；数字为固定端口。
     port: str = ""
     no_open: bool = False
+    # 是否用可见的 PowerShell 窗口启动（窗口保持打开，便于查看日志/手动关闭）。
+    show_console: bool = False
 
 
 @dataclass
@@ -121,8 +123,257 @@ def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
         return s.connect_ex((host, port)) == 0
 
 
-def find_dsh() -> Optional[str]:
-    return shutil.which("dsh")
+def _is_electron_shim(path: str) -> bool:
+    """判断 dsh 启动器是不是 Electron 桌面包装器。
+
+    这类包装器把命令转发给 dsh-desktop-host，不支持 --port / --no-open，
+    会让启动器的多实例端口设置静默失效，必须优先避开。
+    """
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            head = fh.read(4096).lower()
+        return ("dsh-desktop-host" in head or "electron_run_as_node" in head
+                or "deepseek harness.exe" in head)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def find_dsh() -> tuple:
+    """返回 (dsh 路径, 是否 Electron 包装器)。优先返回真实的 npm CLI。"""
+    raw = shutil.which("dsh")
+    if not raw:
+        return None, False
+    raw = os.path.abspath(raw)
+    if not _is_electron_shim(raw):
+        return raw, False
+    # PATH 首位是 Electron 包装器时，在其余候选里找真实 CLI（Windows 用 where）
+    try:
+        out = subprocess.run(["where", "dsh"], capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            p = line.strip()
+            if not p or os.path.normcase(os.path.abspath(p)) == os.path.normcase(raw):
+                continue
+            if os.path.isfile(p) and p.lower().endswith((".cmd", ".bat", ".exe")) \
+                    and not _is_electron_shim(p):
+                return os.path.abspath(p), False
+    except Exception:  # noqa: BLE001
+        pass
+    return raw, True  # 只有 Electron 包装器可用，仍需返回以保持可用
+
+
+def ps_quote(value: Any) -> str:
+    """把参数安全地包成 PowerShell 单引号字符串（内部单引号翻倍）。"""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+# ----------------------------- 进程 / 开机启动 / 服务 -----------------------------
+SERVICE_NAME = "DshWebLauncher"
+SERVICE_CONFIG = os.path.join(HERE, "service-config.json")
+SETTINGS_FILE = os.path.join(HERE, "settings.json")
+AUTOSTART_BAT = os.path.join(HERE, "dsh-autostart.bat")
+AUTOSTART_CONFIG = os.path.join(HERE, "autostart-config.json")
+
+
+def is_admin() -> bool:
+    """当前进程是否具有管理员权限（服务注册/卸载需要）。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _run_ps(script: str, timeout: int = 30) -> Tuple[int, str, str]:
+    """执行一段 PowerShell，返回 (returncode, stdout, stderr)。"""
+    if sys.platform != "win32":
+        return 1, "", "仅 Windows 支持此功能"
+    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return 1, "", "查询超时"
+    except Exception as exc:  # noqa: BLE001
+        return 1, "", str(exc)
+
+
+def list_dsh_processes() -> List[Dict[str, Any]]:
+    """枚举运行中的 dsh 相关进程。
+
+    识别 node 进程里命令行含 dsh 且是 bin.js（真实 CLI）或 cli.js（桌面包装器）的，
+    附带其监听端口、profile、启动时间。全部在一段 PowerShell 里完成，避免逐进程慢查询。
+    """
+    ps = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'"
+$out = @()
+foreach ($p in $procs) {
+  $cl = [string]$p.CommandLine
+  if ($cl -notmatch 'dsh' -or ($cl -notmatch 'bin\.js' -and $cl -notmatch 'cli\.js')) { continue }
+  $ports = @(Get-NetTCPConnection -State Listen -OwningProcess $p.ProcessId | Select-Object -ExpandProperty LocalPort)
+  $prof = ''
+  if ($cl -match '--profile[= ]+([^\s]+)') { $prof = $Matches[1] }
+  elseif ($cl -match 'bin\.js\s+([a-zA-Z0-9_-]+)') { $prof = $Matches[1] }
+  $out += [pscustomobject]@{
+    Pid = $p.ProcessId; Profile = $prof; Ports = ($ports -join ',');
+    Cmd = $cl; Created = ([string]$p.CreationDate)
+  }
+}
+$out | ConvertTo-Json -Compress
+"""
+    rc, out, err = _run_ps(ps, timeout=40)
+    if rc != 0 or not out.strip():
+        return []
+    try:
+        data = json.loads(out)
+    except Exception:  # noqa: BLE001
+        return []
+    if isinstance(data, dict):
+        data = [data]
+    return [d for d in data if isinstance(d, dict)]
+
+
+def kill_process_tree(pid: int) -> Tuple[bool, str]:
+    """强制终止进程及其整棵子进程树（dsh 会派生 runner 子进程，必须 /T）。"""
+    try:
+        pid = int(pid)
+    except (ValueError, TypeError):
+        return False, "无效 PID"
+    rc, out, err = _run_ps(f"taskkill /PID {pid} /T /F 2>&1", timeout=15)
+    return rc == 0, (out + err).strip()
+
+
+def startup_dir() -> str:
+    appdata = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
+    return os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+
+
+def load_settings() -> Dict[str, Any]:
+    if os.path.isfile(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                return data
+        except Exception:  # noqa: BLE001
+            pass
+    return {}
+
+
+def save_settings(settings: Dict[str, Any]) -> None:
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as fh:
+            json.dump(settings, fh, ensure_ascii=False, indent=2)
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"保存设置失败：{exc}")
+
+
+def enable_autostart(preset_name: str, port: str = "", no_open: bool = True) -> None:
+    """写入「启动」文件夹的 bat，实现登录 Windows 后自动启动指定预设的 dsh。
+
+    开机启动直接跑 dsh（不打开 GUI），默认不弹浏览器；参数为启动时刻快照，
+    改预设设置后需重新点一次「启用」以刷新。
+    """
+    if sys.platform != "win32":
+        raise RuntimeError("仅 Windows 支持开机启动")
+    script = os.path.join(HERE, "dsh_web_launcher.py")
+    pyexe = sys.executable
+    use_py = bool(shutil.which("py")) and "pythonw" not in pyexe.lower()
+    runner = "py -3" if use_py else f'"{pyexe}"'
+    # 预设名/端口含中文或空格，直接写 bat 会被代码页破坏；改由 UTF-8 JSON 传参。
+    with open(AUTOSTART_CONFIG, "w", encoding="utf-8") as fh:
+        json.dump({"preset": preset_name, "port": port, "no_open": bool(no_open)}, fh,
+                  ensure_ascii=False)
+    content = (
+        "@echo off\r\n"
+        f'cd /d "{HERE}"\r\n'
+        f'{runner} "{script}" --autostart-config "{AUTOSTART_CONFIG}"\r\n'
+    )
+    with open(AUTOSTART_BAT, "w", encoding="ascii", errors="ignore") as fh:
+        fh.write(content)
+    # 在「启动」文件夹放一个调用上面 bat 的短 bat，避免中文路径/文件名问题
+    link = os.path.join(startup_dir(), "dsh-autostart.bat")
+    link_content = f'@echo off\r\ncall "{AUTOSTART_BAT}"\r\n'
+    with open(link, "w", encoding="ascii", errors="ignore") as fh:
+        fh.write(link_content)
+
+
+def disable_autostart() -> None:
+    link = os.path.join(startup_dir(), "dsh-autostart.bat")
+    for path in (link, AUTOSTART_BAT, AUTOSTART_CONFIG):
+        try:
+            if os.path.isfile(path):
+                os.remove(path)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def autostart_enabled() -> bool:
+    return os.path.isfile(os.path.join(startup_dir(), "dsh-autostart.bat"))
+
+
+def service_status() -> str:
+    """查询 Windows 服务状态，返回简短中文字符串。"""
+    if sys.platform != "win32":
+        return "仅 Windows 支持"
+    rc, out, err = _run_ps(f"sc.exe query {SERVICE_NAME} 2>&1", timeout=15)
+    text = (out + err).lower()
+    if "state" in text:
+        for state in ("running", "stopped", "start_pending", "stop_pending"):
+            if state in text:
+                return state
+        return "已安装"
+    if "does not exist" in text or "1060" in text or "不存在" in text:
+        return "未安装"
+    return "未知"
+
+
+def _service_py_available() -> bool:
+    try:
+        import win32serviceutil  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def service_install(profile: str, port: str = "", no_open: bool = True) -> Tuple[bool, str]:
+    """写服务配置并以 --startup auto 安装服务（调用方需确保管理员权限）。"""
+    wrapper = os.path.join(HERE, "dsh_service.py")
+    if not os.path.isfile(wrapper):
+        return False, "缺少 dsh_service.py 服务包装脚本"
+    if not _service_py_available():
+        return False, "缺少 pywin32，请先运行：py -3 -m pip install pywin32"
+    cfg = {"profile": profile, "port": port, "no_open": no_open,
+           "dsh": find_dsh()[0], "cwd": HERE}
+    try:
+        with open(SERVICE_CONFIG, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, ensure_ascii=False, indent=2)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"写服务配置失败：{exc}"
+    pyexe = sys.executable
+    rc, out, err = _run_ps(f'& "{pyexe}" "{wrapper}" --startup auto install 2>&1', timeout=30)
+    ok = rc == 0 or "already installed" in (out + err).lower() or "已安装" in (out + err)
+    return ok, (out + err).strip()[:1000]
+
+
+def service_remove() -> Tuple[bool, str]:
+    wrapper = os.path.join(HERE, "dsh_service.py")
+    if not _service_py_available():
+        return False, "缺少 pywin32，请先运行：py -3 -m pip install pywin32"
+    rc, out, err = _run_ps(f'& "{sys.executable}" "{wrapper}" remove 2>&1', timeout=30)
+    return rc == 0, (out + err).strip()[:1000]
+
+
+def service_control(action: str) -> Tuple[bool, str]:
+    """start / stop 服务。"""
+    if action not in ("start", "stop"):
+        return False, "无效操作"
+    rc, out, err = _run_ps(f"sc.exe {action} {SERVICE_NAME} 2>&1", timeout=30)
+    text = (out + err).strip()
+    ok = rc == 0 or ("1062" in text) or ("1060" in text) or ("already" in text.lower())
+    return ok, text[:1000]
 
 
 # ----------------------------- YAML 轻量解析 -----------------------------
@@ -243,6 +494,7 @@ def load_presets() -> List[Preset]:
             patches=[str(p) for p in item.get("patches", [])],
             port=str(item.get("port", "") or ""),
             no_open=bool(item.get("no_open", False)),
+            show_console=bool(item.get("show_console", False)),
         ))
     return result or default_presets()
 
@@ -258,7 +510,8 @@ def save_presets(presets: List[Preset]) -> None:
     data = {
         "presets": [
             {"name": p.name, "description": p.description, "profile": p.profile,
-             "patches": p.patches, "port": p.port, "no_open": p.no_open}
+             "patches": p.patches, "port": p.port, "no_open": p.no_open,
+             "show_console": p.show_console}
             for p in presets
         ]
     }
@@ -333,7 +586,7 @@ def scan_plugins(profile: ProfileInfo, extra_patches: List[str]) -> List[PluginI
         npm_root = os.environ.get("APPDATA", "")
         candidate = os.path.join(npm_root, "fnm") if npm_root else ""
         # 用 shutil.which 回溯 dsh.cmd 所在 node 安装的 node_modules
-        which = find_dsh()
+        which, _electron = find_dsh()
         if which:
             d = os.path.dirname(os.path.realpath(which))
             cand = os.path.join(d, "..", "node_modules")
@@ -411,6 +664,8 @@ class LauncherApp(tk.Tk):
 
         self._build_style()
         self._build_ui()
+        if hasattr(self, "autostart_status_var"):
+            self._refresh_status()
         self._populate_list()
         if self.preset_listbox.size():
             self.preset_listbox.selection_set(0)
@@ -482,6 +737,11 @@ class LauncherApp(tk.Tk):
         self.notebook.add(tab2, text=" 插件与功能配置 ")
         self._build_plugins_tab(tab2)
 
+        # Tab 3：进程与后台（开机启动 / 服务 / 运行中 dsh）
+        tab3 = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(tab3, text=" 进程与后台 ")
+        self._build_manage_tab(tab3)
+
         # 底部
         actions = ttk.Frame(main)
         actions.pack(fill=tk.X, pady=(10, 0))
@@ -515,12 +775,22 @@ class LauncherApp(tk.Tk):
         self.port_var = tk.StringVar(value="")
         self.port_entry = ttk.Entry(prow, textvariable=self.port_var, width=14)
         self.port_entry.pack(side=tk.LEFT, padx=(2, 4))
-        self.port_entry.bind("<KeyRelease>", self._on_launch_opt_change)
-        ttk.Label(prow, text="（留空=默认 3080；填数字=固定端口；auto=自动分配空闲端口）",
-                  style="Sub.TLabel").pack(side=tk.LEFT, padx=(0, 8))
+        self.port_entry.bind("<KeyRelease>", self._on_port_input_change)
+        ttk.Button(prow, text="保存端口设置", command=self._save_port_setting).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(prow, text="恢复默认", command=self._reset_port).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Button(prow, text="自动空闲端口", command=self._use_auto_port).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Label(prow, text="留空=默认；auto=自动；改完点“保存端口设置”",
+                  style="Sub.TLabel").pack(side=tk.LEFT)
+
+        # 启动选项单独一行，避免被端口行的按钮挤出可视区
+        orow = ttk.Frame(cfg)
+        orow.pack(fill=tk.X, pady=(0, 8))
         self.no_open_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(prow, text="不自动打开浏览器", variable=self.no_open_var,
+        ttk.Checkbutton(orow, text="不自动打开浏览器窗口", variable=self.no_open_var,
+                        command=self._on_launch_opt_change).pack(side=tk.LEFT, padx=(0, 16))
+        self.show_console_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(orow, text="用可见 PowerShell 窗口启动（显示日志，窗口保持打开，便于手动关闭）",
+                        variable=self.show_console_var,
                         command=self._on_launch_opt_change).pack(side=tk.LEFT)
 
         ttk.Label(cfg, text="叠加的 patch 层（按顺序，后者覆盖前者）：").pack(anchor=tk.W, pady=(4, 4))
@@ -537,6 +807,153 @@ class LauncherApp(tk.Tk):
                                 background="#f5f5f5", relief=tk.SOLID, borderwidth=1)
         self.cmd_text.pack(fill=tk.BOTH, expand=True)
         self.cmd_text.configure(state=tk.DISABLED)
+
+    # ---- 进程与后台 Tab ----
+    def _build_manage_tab(self, parent: ttk.Frame) -> None:
+        if sys.platform != "win32":
+            ttk.Label(parent, text="进程 / 开机启动 / 服务管理仅支持 Windows。").pack(anchor=tk.W)
+            return
+
+        # 运行中的 dsh 进程
+        run_box = ttk.LabelFrame(parent, text="运行中的 DSH 进程", padding=10)
+        run_box.pack(fill=tk.BOTH, expand=True)
+        cols = ("pid", "profile", "ports", "cmd")
+        self.proc_tree = ttk.Treeview(run_box, columns=cols, show="headings", height=8)
+        for key, label, width in (("pid", "PID", 70), ("profile", "Profile", 110),
+                                  ("ports", "端口", 110), ("cmd", "命令行", 620)):
+            self.proc_tree.heading(key, text=label)
+            self.proc_tree.column(key, width=width, anchor=tk.W)
+        self.proc_tree.pack(fill=tk.BOTH, expand=True)
+        pbtns = ttk.Frame(run_box)
+        pbtns.pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(pbtns, text="刷新进程列表", command=self._refresh_processes).pack(side=tk.LEFT)
+        ttk.Button(pbtns, text="强制停止选中", command=self._stop_selected_process).pack(side=tk.LEFT, padx=(6, 0))
+
+        # 开机启动
+        boot_box = ttk.LabelFrame(parent, text="开机启动（登录 Windows 后自动启动一个 dsh，无需管理员）", padding=10)
+        boot_box.pack(fill=tk.X, pady=(10, 0))
+        self.autostart_status_var = tk.StringVar(value="")
+        ttk.Label(boot_box, textvariable=self.autostart_status_var).pack(anchor=tk.W)
+        bout = ttk.Frame(boot_box)
+        bout.pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(bout, text="启用（用当前预设）", command=self._enable_autostart).pack(side=tk.LEFT)
+        ttk.Button(bout, text="关闭开机启动", command=self._disable_autostart).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Label(boot_box, text="提示：改了预设的端口/浏览器选项后，重新点一次“启用”以刷新。",
+                  style="Sub.TLabel").pack(anchor=tk.W, pady=(6, 0))
+
+        # Windows 服务
+        svc_box = ttk.LabelFrame(parent, text="Windows 服务（开机自启、后台常驻，需管理员 + pywin32）", padding=10)
+        svc_box.pack(fill=tk.X, pady=(10, 0))
+        self.svc_status_var = tk.StringVar(value="")
+        ttk.Label(svc_box, textvariable=self.svc_status_var).pack(anchor=tk.W)
+        ttk.Label(svc_box, text="当前会话是否管理员：%s" % ("是" if is_admin() else "否（服务管理需“以管理员身份运行”本启动器）"),
+                  style="Sub.TLabel").pack(anchor=tk.W, pady=(4, 0))
+        sbtns = ttk.Frame(svc_box)
+        sbtns.pack(fill=tk.X, pady=(6, 0))
+        ttk.Button(sbtns, text="安装服务（用当前预设）", command=self._service_install).pack(side=tk.LEFT)
+        ttk.Button(sbtns, text="卸载服务", command=self._service_remove).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(sbtns, text="启动服务", command=lambda: self._service_ctl("start")).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(sbtns, text="停止服务", command=lambda: self._service_ctl("stop")).pack(side=tk.LEFT, padx=(6, 0))
+
+    def _refresh_status(self) -> None:
+        self.autostart_status_var.set("开机启动：已启用" if autostart_enabled() else "开机启动：未启用")
+        self.svc_status_var.set("服务状态：%s" % service_status())
+
+    def _refresh_processes(self) -> None:
+        if not hasattr(self, "proc_tree"):
+            return
+        for row in self.proc_tree.get_children():
+            self.proc_tree.delete(row)
+        procs = list_dsh_processes()
+        for d in procs:
+            cmd = str(d.get("Cmd", ""))
+            self.proc_tree.insert("", tk.END, values=(d.get("Pid", ""), d.get("Profile", ""),
+                                                       d.get("Ports", ""), cmd))
+        self._refresh_status()
+        if not procs:
+            messagebox.showinfo(APP_TITLE, "未发现运行中的 dsh 进程。", parent=self)
+
+    def _stop_selected_process(self) -> None:
+        sel = self.proc_tree.selection()
+        if not sel:
+            messagebox.showinfo(APP_TITLE, "请先在列表里选中一个 dsh 进程。", parent=self)
+            return
+        pids = [self.proc_tree.item(i, "values")[0] for i in sel]
+        names = ", ".join(str(p) for p in pids)
+        if not messagebox.askyesno(APP_TITLE, f"强制停止以下 dsh 进程（含其子进程）？\nPID: {names}", parent=self):
+            return
+        errs = []
+        for pid in pids:
+            ok, msg = kill_process_tree(pid)
+            if not ok:
+                errs.append(f"PID {pid}: {msg[:200]}")
+        self._refresh_processes()
+        if errs:
+            messagebox.showerror(APP_TITLE, "部分进程停止失败：\n" + "\n".join(errs), parent=self)
+        else:
+            messagebox.showinfo(APP_TITLE, "已强制停止选中的 dsh 进程。", parent=self)
+
+    def _enable_autostart(self) -> None:
+        preset = self._current_preset()
+        if not preset:
+            return
+        port = self._current_port()
+        try:
+            enable_autostart(preset.name, port, self.no_open_var.get())
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"启用开机启动失败：\n{exc}", parent=self)
+            return
+        self._refresh_status()
+        messagebox.showinfo(APP_TITLE,
+            f"已启用开机启动：登录 Windows 后自动启动预设“{preset.name}”。\n\n"
+            "如需取消，点“关闭开机启动”。", parent=self)
+
+    def _disable_autostart(self) -> None:
+        disable_autostart()
+        self._refresh_status()
+        messagebox.showinfo(APP_TITLE, "已关闭开机启动。", parent=self)
+
+    def _require_admin(self) -> bool:
+        if not is_admin():
+            messagebox.showwarning(APP_TITLE,
+                "服务管理需要管理员权限。\n请关闭本启动器，右键“以管理员身份运行”后重试。", parent=self)
+            return False
+        return True
+
+    def _service_install(self) -> None:
+        if not self._require_admin():
+            return
+        preset = self._current_preset()
+        if not preset:
+            return
+        port = self._current_port()
+        profile = self.profile_combo.get() or preset.profile
+        ok, msg = service_install(preset.name, port, self.no_open_var.get())
+        self._refresh_status()
+        if ok:
+            messagebox.showinfo(APP_TITLE, "服务已安装并设为开机自动启动。\n可用“启动/停止服务”按钮控制。\n\n" + msg[:400], parent=self)
+        else:
+            messagebox.showerror(APP_TITLE, "安装服务失败：\n" + msg, parent=self)
+
+    def _service_remove(self) -> None:
+        if not self._require_admin():
+            return
+        ok, msg = service_remove()
+        self._refresh_status()
+        if ok:
+            messagebox.showinfo(APP_TITLE, "服务已卸载。", parent=self)
+        else:
+            messagebox.showerror(APP_TITLE, "卸载服务失败：\n" + msg, parent=self)
+
+    def _service_ctl(self, action: str) -> None:
+        if not self._require_admin():
+            return
+        ok, msg = service_control(action)
+        self._refresh_status()
+        if ok:
+            messagebox.showinfo(APP_TITLE, f"服务已{'启动' if action == 'start' else '停止'}。", parent=self)
+        else:
+            messagebox.showerror(APP_TITLE, f"服务{action}失败：\n{msg}", parent=self)
 
     def _build_plugins_tab(self, parent: ttk.Frame) -> None:
         # 第一行：搜索 + 来源过滤 + 状态过滤 + 排序 + 扫描
@@ -570,6 +987,12 @@ class LauncherApp(tk.Tk):
         hint.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(hint, text="点“启用”列切换，保存后生成到该预设的自定义 patch；双击某行查看说明/发布页",
                   style="Sub.TLabel").pack(side=tk.LEFT)
+        # 批量操作：只作用于当前筛选/排序后“显示出来”的插件，隐藏的不受影响
+        batch = ttk.Frame(parent)
+        batch.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(batch, text="批量（仅当前显示项）：", style="Sub.TLabel").pack(side=tk.LEFT)
+        ttk.Button(batch, text="全部启用", command=lambda: self._batch_enable(True)).pack(side=tk.LEFT, padx=(4, 0))
+        ttk.Button(batch, text="全部禁用", command=lambda: self._batch_enable(False)).pack(side=tk.LEFT, padx=(4, 0))
         ttk.Button(hint, text="仅看已禁用", command=lambda: self._quick_filter("仅禁用")).pack(side=tk.RIGHT, padx=(4, 0))
         ttk.Button(hint, text="仅看已启用", command=lambda: self._quick_filter("仅启用")).pack(side=tk.RIGHT, padx=(4, 0))
         ttk.Button(hint, text="全部插件", command=lambda: self._quick_filter("全部")).pack(side=tk.RIGHT, padx=(4, 0))
@@ -659,6 +1082,7 @@ class LauncherApp(tk.Tk):
         self.profile_combo.set(self.profile_overrides.get(preset.name, preset.profile))
         self.port_var.set(preset.port)
         self.no_open_var.set(preset.no_open)
+        self.show_console_var.set(preset.show_console)
         self.patch_list.delete(0, tk.END)
         for raw in preset.patches:
             path = resolve_patch(raw)
@@ -689,23 +1113,57 @@ class LauncherApp(tk.Tk):
         return raw
 
     def _on_launch_opt_change(self, _event: Any = None) -> None:
-        # 端口/浏览器选项改动即时回写内存中的预设，并持久化 + 刷新命令预览
+        # 浏览器选项改动即时回写内存中的预设，并持久化 + 刷新命令预览
         self._save_launch_options()
         save_presets(self.presets)
         self._refresh_cmd()
 
+    def _on_port_input_change(self, _event: Any = None) -> None:
+        # 端口输入框：只刷新命令预览，不自动持久化。
+        # 改完端口必须显式点“保存端口设置”（或“恢复默认”），否则下次选中预设会回退。
+        self._refresh_cmd()
+
+    def _save_port_setting(self) -> None:
+        """保存端口到当前预设；留空即恢复默认端口（3080），可正常保存。"""
+        preset = self._current_preset()
+        if not preset:
+            messagebox.showinfo(APP_TITLE, "请先选择一个预设。")
+            return
+        raw = self.port_var.get().strip()
+        # 校验：除留空 / auto 外必须是 1-65535 的合法端口
+        if raw and raw.lower() != "auto":
+            if not raw.isdigit() or not (1 <= int(raw) <= 65535):
+                messagebox.showwarning(APP_TITLE, "端口必须是 1-65535 的数字，或留空（默认），或 auto。")
+                return
+        value = raw.lower() if raw.lower() == "auto" else raw
+        self.port_var.set(value)
+        preset.port = value
+        save_presets(self.presets)
+        self._refresh_cmd()
+        label = "默认端口（3080）" if not value else ("自动空闲端口" if value == "auto" else f"固定端口 {value}")
+        messagebox.showinfo(APP_TITLE, f"已保存：{label}\n预设“{preset.name}”的端口设置已持久化。")
+
+    def _reset_port(self) -> None:
+        """一键恢复默认端口并保存。"""
+        self.port_var.set("")
+        self._save_port_setting()
+
     def _use_auto_port(self) -> None:
         # 填入 "auto"：真正的空闲端口在启动时才向 OS 申请，避免预览与实占不一致
         self.port_var.set("auto")
-        self._on_launch_opt_change()
+        self._save_port_setting()
 
     def _save_launch_options(self) -> None:
-        """把端口/no-open 写回当前预设对象（保存/启动时调用）。"""
+        """把 no-open 写回当前预设对象（浏览器选项改动时调用）。
+
+        端口不在此处写入：端口改动只在显式点“保存端口设置 / 恢复默认”或启动时持久化，
+        避免切换复选框时把未保存的端口输入一起带进去。
+        """
         preset = self._current_preset()
         if not preset:
             return
-        preset.port = self._current_port()
         preset.no_open = self.no_open_var.get() if hasattr(self, "no_open_var") else False
+        preset.show_console = self.show_console_var.get() if hasattr(self, "show_console_var") else False
 
     def _refresh_cmd(self) -> None:
         preset = self._current_preset()
@@ -788,10 +1246,11 @@ class LauncherApp(tk.Tk):
         self._populate_plugin_tree()
         self.home_link_var.set("")
 
-    def _populate_plugin_tree(self) -> None:
-        """按搜索关键字 / 来源 / 状态过滤并排序后重建列表。"""
-        if not hasattr(self, "plugin_tree"):
-            return
+    def _visible_plugins(self) -> List[PluginInfo]:
+        """当前筛选条件下“显示出来”的插件（搜索 + 来源 + 状态），未显示的不在内。
+
+        批量启用/禁用与本方法共用同一筛选口径，保证“只对显示项生效”。
+        """
         cache: Dict[str, PluginInfo] = getattr(self, "_plugin_cache", {})
         keyword = self.plugin_search_var.get().strip().lower() if hasattr(self, "plugin_search_var") else ""
         source = self.source_filter_var.get() if hasattr(self, "source_filter_var") else "全部"
@@ -809,6 +1268,28 @@ class LauncherApp(tk.Tk):
             if keyword and keyword not in haystack:
                 continue
             rows.append(p)
+        return rows
+
+    def _batch_enable(self, enabled: bool) -> None:
+        """把当前显示出来的插件全部设为启用/禁用；隐藏的插件不动。"""
+        rows = self._visible_plugins()
+        if not rows:
+            messagebox.showinfo(APP_TITLE, "当前筛选条件下没有显示的插件，无可操作项。")
+            return
+        for p in rows:
+            p.enabled = enabled
+            if self.plugin_tree.exists(p.pid):
+                self.plugin_tree.set(p.pid, "enabled", "✓" if enabled else "✗")
+        self._populate_plugin_tree()
+        verb = "启用" if enabled else "禁用"
+        messagebox.showinfo(APP_TITLE, f"已将当前显示的 {len(rows)} 个插件全部设为{verb}。\n\n"
+                                       "隐藏的插件未改动；记得点下方“保存为长期配置”才会写入 patch。")
+
+    def _populate_plugin_tree(self) -> None:
+        """按搜索关键字 / 来源 / 状态过滤并排序后重建列表。"""
+        if not hasattr(self, "plugin_tree"):
+            return
+        rows = self._visible_plugins()
 
         key = getattr(self, "_sort_key", "id")
         reverse = getattr(self, "_sort_reverse", False)
@@ -828,7 +1309,7 @@ class LauncherApp(tk.Tk):
             self.plugin_tree.insert("", tk.END, iid=p.pid,
                                     values=("✓" if p.enabled else "✗", p.pid, p.package or "—", p.source))
         shown = len(rows)
-        total = len(cache)
+        total = len(getattr(self, "_plugin_cache", {}))
         title = f"显示 {shown} / {total} 个插件/功能"
         if shown != total:
             title += f"（✓ {sum(1 for p in rows if p.enabled)} 启用 / ✗ {sum(1 for p in rows if not p.enabled)} 禁用）"
@@ -999,7 +1480,7 @@ class LauncherApp(tk.Tk):
             if copy_port and copy_port.lower() != "auto" and copy_port.isdigit():
                 copy_port = ""  # 固定端口副本默认留空，提示用户重新指定
             self._preset_dialog("复制预设", Preset(src.name + " - 副本", src.description, src.profile,
-                                                   list(src.patches), copy_port, src.no_open))
+                                                   list(src.patches), copy_port, src.no_open, src.show_console))
 
     def _delete_preset(self) -> None:
         preset = self._current_preset()
@@ -1080,7 +1561,7 @@ class LauncherApp(tk.Tk):
         preset = self._current_preset()
         if not preset:
             return
-        dsh_exe = find_dsh()
+        dsh_exe, is_electron = find_dsh()
         if not dsh_exe:
             messagebox.showerror(APP_TITLE, "未在 PATH 中找到 dsh 命令。\n请确认 DSH CLI 已安装并加入 PATH，或从能运行 dsh 的终端启动本工具。")
             return
@@ -1092,6 +1573,10 @@ class LauncherApp(tk.Tk):
             port = str(pick_free_port())
             self.port_var.set(port)
         no_open = self.no_open_var.get() if hasattr(self, "no_open_var") else False
+        if is_electron and (port or no_open):
+            messagebox.showwarning(APP_TITLE,
+                "当前 PATH 中的 dsh 是桌面版包装器，不支持自定义端口 / 不打开浏览器选项。\n"
+                "这些设置可能被忽略。建议安装真实的 DSH CLI 并放在 PATH 靠前位置。")
         cmd = build_command(profile, patches, port, no_open)
         # 端口占用预检：dsh 默认 3080，多个实例争同一端口会静默失败
         effective_port = 3080 if (not port or port.lower() == "auto") else None
@@ -1124,21 +1609,84 @@ class LauncherApp(tk.Tk):
                                      + "\n\n原样传给 dsh 可能导致启动失败。")
             if not ok:
                 return
+        show_console = self.show_console_var.get() if hasattr(self, "show_console_var") else False
         try:
-            flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-            subprocess.Popen(cmd, cwd=HERE, creationflags=flags)
+            if sys.platform == "win32" and show_console:
+                # 用可见 PowerShell 窗口启动：-NoExit 让窗口在 dsh 退出后仍保持打开，
+                # 便于阅读日志和手动关闭。dsh 是 .CMD，用 & 调用；参数逐个单引号包裹。
+                inner = ("Set-Location " + ps_quote(HERE) + "; "
+                         "$host.UI.RawUI.WindowTitle = " + ps_quote("DSH Web - " + profile) + "; "
+                         "& " + ps_quote(cmd[0]) + " " + " ".join(ps_quote(a) for a in cmd[1:]))
+                subprocess.Popen(["powershell", "-NoProfile", "-NoExit", "-Command", inner],
+                                 cwd=HERE, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            else:
+                # 关键修复：给 dsh 一个独立控制台。GUI 继承父句柄时没有控制台，
+                # .CMD 子进程会静默失败（表现就是“点了启动没反应”）。
+                flags = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
+                subprocess.Popen(cmd, cwd=HERE, creationflags=flags)
             log = os.path.join(HERE, "launch_history.log")
             with open(log, "a", encoding="utf-8") as fh:
-                fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {subprocess.list2cmdline(cmd)}\n")
-            port_hint = f"，端口 {port}" if port else "（默认端口）"
-            messagebox.showinfo(APP_TITLE,
-                                f"已启动 DSH Web 会话{port_hint}。\n请查看新打开的终端/浏览器窗口。\n\n"
-                                "如需同时运行多个实例，给不同预设设置不同端口（或“自动空闲端口”）即可。")
+                mode = "PowerShell窗口" if show_console else "独立控制台"
+                fh.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  [{mode}]  {subprocess.list2cmdline(cmd)}\n")
+            port_hint = f"，端口 {port}" if port else "（默认 3080）"
+            if show_console:
+                messagebox.showinfo(APP_TITLE,
+                    f"已在新 PowerShell 窗口启动 DSH Web{port_hint}。\n\n"
+                    "窗口会保持打开，可查看日志；关闭该窗口即停止这个 dsh 实例。")
+            else:
+                messagebox.showinfo(APP_TITLE,
+                    f"已启动 DSH Web 会话{port_hint}。\n请查看新打开的控制台/浏览器窗口。\n\n"
+                    "若没看到浏览器或怀疑启动失败，请在上方勾选“用可见 PowerShell 窗口启动”后重试，以查看具体错误。")
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_TITLE, f"启动失败：\n{exc}")
 
 
+def run_preset_headless(name: str, port: str = "", no_open: bool = True) -> None:
+    """开机启动/服务用的无 GUI 启动：按名字找预设，直接拉起 dsh 并等待。"""
+    preset = next((p for p in load_presets() if p.name == name), None)
+    if preset is None:
+        preset = load_presets()[0] if load_presets() else Preset("web")
+    profile = preset.profile
+    eff_port = port or preset.port
+    if eff_port.lower() == "auto":
+        eff_port = str(pick_free_port())
+    cmd = build_command(profile, preset.patches, eff_port, no_open or preset.no_open)
+    dsh_exe, _ = find_dsh()
+    if dsh_exe:
+        cmd[0] = dsh_exe
+    try:
+        subprocess.run(cmd, cwd=HERE)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> None:
+    argv = sys.argv[1:]
+    if "--autostart-config" in argv:
+        idx = argv.index("--autostart-config")
+        cfg_path = argv[idx + 1] if idx + 1 < len(argv) else ""
+        cfg = {}
+        try:
+            with open(cfg_path, "r", encoding="utf-8-sig") as fh:
+                cfg = json.load(fh)
+        except Exception:  # noqa: BLE001
+            pass
+        run_preset_headless(cfg.get("preset", ""), cfg.get("port", ""),
+                            cfg.get("no_open", True))
+        return
+    if "--run-preset" in argv:
+        idx = argv.index("--run-preset")
+        name = argv[idx + 1] if idx + 1 < len(argv) else ""
+        port = ""
+        no_open = True
+        if "--port" in argv:
+            pi = argv.index("--port")
+            if pi + 1 < len(argv):
+                port = argv[pi + 1]
+        if "--no-open" in argv:
+            no_open = True
+        run_preset_headless(name, port, no_open)
+        return
     LauncherApp().mainloop()
 
 

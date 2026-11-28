@@ -6,7 +6,8 @@
       "profile": "web",
       "patches": [],
       "port": "",
-      "no_open": false
+      "no_open": false,
+      "show_console": true
     },
     {
       "name": "救援 profile",
@@ -14,15 +15,19 @@
       "profile": "rescue",
       "patches": [],
       "port": "",
-      "no_open": false
+      "no_open": false,
+      "show_console": false
     },
     {
-      "name": "新预设",
+      "name": "talk",
       "description": "",
       "profile": "web",
-      "patches": [],
-      "port": "",
-      "no_open": false
+      "patches": [
+        "configs\\talk_-_插件配置.yml"
+      ],
+      "port": "3090",
+      "no_open": false,
+      "show_console": false
     }
   ]
 }

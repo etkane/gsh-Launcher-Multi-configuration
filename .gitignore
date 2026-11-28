@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 launch_history.log
 plugin-meta.json
+configs/*
+!configs/.gitkeep
