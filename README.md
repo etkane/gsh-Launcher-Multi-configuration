@@ -13,10 +13,13 @@ A small GUI tool for everyday users: pick a **preset**, toggle **plugins & featu
 - **长期配置 Persistent config**：勾选结果保存为 dsh 原生格式的 patch，存放到 `configs/`，通过 `--patch` 叠加，随时可回退，不污染原配置。 Save toggles as native dsh patches in `configs/`, applied via `--patch` — fully reversible, original config untouched.
 - **多实例并行 Multi-instance**：每个预设可设独立端口（固定 / `auto` 自动分配 / 留空默认 3080），支持"不自动打开浏览器"；启动前做端口占用预检。 Per-preset port (fixed / `auto` / empty=3080), "do not open browser" option, and pre-launch port-conflict check.
 - **中英切换 Bilingual UI**：右上角下拉框一键切换中文 / English，选择自动保存到 `settings.json`。 Switch between 中文 / English from the top-right dropdown; the choice is saved to `settings.json`.
-- **独立 Profile Isolated profiles**：新建预设时可直接创建一个全新的独立 `--profile`（通过 `dsh --profile <name> --from-default-profile web`），拥有自己的 `node_modules` 与配置目录，与 web/desktop 完全隔离。 When creating a preset, you can create a brand-new isolated `--profile` via `dsh --profile <name> --from-default-profile web`, with its own `node_modules` and config directory, fully separate from web/desktop.
+- **独立 Profile Isolated profiles**：新建预设时可直接创建一个全新的独立 `--profile`（通过 `dsh --profile <name> --from-default-profile web`），拥有独立的配置目录，与 web/desktop 隔离，并克隆 web 的 bundle 列表。启动前自动为独立 profile 的 `node_modules` 建立指向 web 的目录联接（junction），因此**无需重装即可看到 web 已安装的插件**；内置 profile 绝不被触碰。 When creating a preset, you can create a brand-new isolated `--profile` via `dsh --profile <name> --from-default-profile web`, with its own config directory, cloning web's bundle list. Before launch, a junction is auto-created from the isolated profile's `node_modules` to web's, so **already-installed plugins appear without reinstalling**; built-in profiles are never touched.
 - **四层配置起点 Four-layer starting point**：新建/复制预设时可选从 Bundle / Profile / Home / Patch 哪一层开始（对话框内含每层含义与影响的详细说明）；选定层会抓取累积快照存到 `configs/` 作为 `--patch` 叠加，不影响 web 默认配置。详见 [configs/四层配置说明.md](configs/四层配置说明.md)。 When creating/copying a preset, choose which layer (Bundle / Profile / Home / Patch) to start from (with per-layer explanations in the dialog); the chosen layer is captured as a snapshot into `configs/` and applied via `--patch`, leaving the web default config untouched. See [configs/四层配置说明.md](configs/四层配置说明.md).
 - **进程与后台 Process & background**：扫描运行中的 dsh 进程并强制停止；启用开机启动（无需管理员）；注册 Windows 服务（需管理员 + pywin32）。 Scan running dsh processes and force-stop them; enable start-on-login (no admin needed); install a Windows service (admin + pywin32 required).
 - **系统托盘 System tray**：关闭窗口默认隐藏到托盘（右下角图标，左键恢复 / 右键菜单），可在启动选项里改为直接退出。 Closing the window hides to the tray by default (click to restore / right-click menu); change to quit directly in the launch options.
+- **插件版本与更新 Plugin versions & updates**：插件页显示已安装版本号与「可更新」提示（对比 dsh-market 发现缓存），选中可更新插件可一键更新。 The Plugins tab shows installed versions and "updatable" hints (vs. the dsh-market discovery cache); select an updatable plugin to update it in one click.
+- **配置整理 Organizer**：独立 Tab 按四层维度（Bundle/Profile/Home/Patch）管理所有配置文件，支持新建/重命名/删除/打开，并可列出与清理冗余的独立 profile（内置 profile  protected）。 A dedicated tab manages all config files by the four layers (Bundle/Profile/Home/Patch) — create/rename/delete/open — and lists/cleans redundant isolated profiles (built-in profiles are protected).
+- **关于页 About**：「配置整理」之后的 Tab，记录作者 Bi、版本、制作时间、软件说明与项目地址（GitHub / 吾爱破解）。 The About tab (after Organizer) records author Bi, version, date, description and project links (GitHub / 52pojie).
 - **零依赖 Zero dependency**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；服务功能可选依赖 pywin32（托盘优先用 pywin32，缺库则自动改为直接退出）。 Python 3 + tkinter (bundled with official Windows Python), no third-party libs required; pywin32 only for the optional service feature (tray uses pywin32 when available, otherwise falls back to quit).
 
 ## 快速开始 / Quick start
@@ -68,6 +71,8 @@ dsh --profile web --patch configs/xxx.yml --port 8081 --no-open
 | `plugin-meta.json` | 用户手动补充的插件说明/发布页（可选，自动生成）/ User-added plugin notes/homepages (optional, auto-generated) |
 | `patches/` | 示例 patch / Example patches |
 | `使用说明.md` | 详细使用说明（中文）/ Detailed usage guide (Chinese) |
+| `发布操作指南.md` | 更新验证、打包与手动发布到 GitHub 的操作指南 / Guide to verify, package and manually publish updates |
+| `太阳logo.png` / `太阳logo.ico` | 窗口左上角与系统托盘图标 / Window corner and system-tray icon |
 
 详细用法见 [使用说明.md](使用说明.md)。 / See [使用说明.md](使用说明.md) for detailed usage.
 
