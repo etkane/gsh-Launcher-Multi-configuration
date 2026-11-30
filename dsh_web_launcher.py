@@ -179,7 +179,7 @@ EN_DICT = {
     "禁用": "Disable",
     "已将当前显示的 ": "Set all ",
     " 个插件全部设为": " visible plugins to ",
-    "隐藏的插件未改动；记得点下方“保存为长期配置”才会写入 patch。": "Hidden plugins were not changed; click \"Save as persistent config\" below to write the patch.",
+    "隐藏的插件未改动；改动已自动保存。": "Hidden plugins were not changed; changes were saved automatically.",
     "显示 ": "Show ",
     " 个插件/功能": " plugins/features",
     " 启用 / ✗ ": " enabled / ✗ ",
@@ -213,6 +213,7 @@ EN_DICT = {
     "确定删除预设“": "Delete preset \"",
     "”？（不会删除 patch 文件）": "\"? (patch files will not be deleted)",
     "名称：": "Name: ",
+    "名称": "Name",
     "说明：": "Description: ",
     "请填写名称。": "Please enter a name.",
     "无法打开文件：\n": "Cannot open file:\n",
@@ -339,7 +340,7 @@ EN_DICT.update({
     "外部创建": "Created externally",
     "独立 Profile": "Isolated Profile",
     " 关于 ": " About ",
-    "版本 v2.0  ·  作者：Bi": "Version v2.0  ·  Author: Bi",
+    "版本 v3.0  ·  作者：Bi": "Version v3.0  ·  Author: Bi",
     "微信号：": "WeChat ID: ",
     "制作时间：2026-11-29\n\n": "Built: 2026-11-29\n\n",
     "软件说明：本启动器为 DSH Web 提供图形化管理：选择/新建预设配置、按 dsh 四层机制生成配置快照、勾选启用或禁用插件与功能、管理独立 Profile、查看运行中的 dsh 进程并支持重启、开机启动与 Windows 服务注册、系统托盘常驻、中英文界面切换。\n\n": "Description: This launcher provides GUI management for DSH Web: select/create preset configs, generate config snapshots by dsh four-layer mechanism, toggle plugins/features, manage isolated Profiles, view and restart running dsh processes, autostart and Windows service registration, system tray, and zh/en UI switching.\n\n",
@@ -852,6 +853,10 @@ def save_plugins_to_profile(profile_name: str,
 
 APP_TITLE = T("DSH Web 配置启动器")
 HERE = os.path.dirname(os.path.abspath(__file__))
+# dsh 的对话会话按「启动时的 cwd」分目录存放（~/.dsh/sessions/<cwd编码>）。
+# 启动器若用自身子目录作 cwd，就看不到桌面版 web 在上级目录产生的会话。
+# 因此统一用上级目录作为 dsh 进程的工作目录，使两种启动方式共享同一会话库。
+LAUNCH_CWD = os.path.dirname(HERE)
 PRESETS_FILE = os.path.join(HERE, "presets.json")
 PLUGIN_META_FILE = os.path.join(HERE, "plugin-meta.json")
 DSH_HOME = os.environ.get("DSH_HOME", os.path.join(os.path.expanduser("~"), ".dsh"))
@@ -892,12 +897,35 @@ class PluginInfo:
     source: str = ""               # 来源：bundle / 用户 patch / 自定义
     version: str = ""              # 本地已安装版本（来自包 package.json）
     latest_version: str = ""       # dsh-market 发现缓存里的最新版本（可能为空/过期）
+    display_name: str = ""         # 中文显示名（来自 locale/zh.json 的 meta.title）
 
 
 # ----------------------------- 通用工具 -----------------------------
 def patch_ref_display(raw: str) -> str:
     base = os.path.basename(raw.rstrip("/\\"))
     return base if base else raw
+
+
+def _pkg_display_name(pkg: str, profile_name: str = "web") -> str:
+    """从包的 locale/zh.json 里取中文显示名（meta.title）；没有则返回空串。"""
+    if not pkg:
+        return ""
+    pdir = _npm_pkg_dir(pkg, profile_name) or _npm_pkg_dir(pkg, "web")
+    if not pdir:
+        return ""
+    for loc in ("locale/zh.json", "locale/zh-CN.json", "locales/zh.json"):
+        lf = os.path.join(pdir, *loc.split("/"))
+        if os.path.isfile(lf):
+            try:
+                with open(lf, "r", encoding="utf-8-sig") as fh:
+                    data = json.load(fh)
+                meta = data.get("meta", data)
+                title = str((meta.get("title") if isinstance(meta, dict) else "") or "").strip()
+                if title and any("\u4e00" <= ch <= "\u9fff" for ch in title):
+                    return title
+            except Exception:  # noqa: BLE001
+                pass
+    return ""
 
 
 def resolve_patch(value: str) -> Optional[str]:
@@ -1538,7 +1566,8 @@ def _plugins_from_dump(profile_name: str, extra_patches: List[str]) -> List[Plug
             if pdir:
                 desc, home, version = _pkg_meta(os.path.join(pdir, "package.json"))
         result.append(PluginInfo(pid, pkg, desc, home, not info["disabled"],
-                                 "bundle", version, market.get(pkg, "")))
+                                 "bundle", version, market.get(pkg, ""),
+                                 _pkg_display_name(pkg, profile_name)))
     return result
 
 
@@ -1583,6 +1612,7 @@ def scan_plugins(profile: ProfileInfo, extra_patches: List[str]) -> List[PluginI
             continue
         desc, home, version = _pkg_meta(os.path.join(pdir, "package.json"))
         latest = market.get(bundle, "")
+        disp = _pkg_display_name(bundle, profile.name)
         # 不同 bundle 的 patch 文件名不同：cordis.patch.yml / dsh.bundle.patch.yml 等
         ids: List[str] = []
         for patch_name in ("cordis.patch.yml", "dsh.bundle.patch.yml", "dsh.bundle.yml"):
@@ -1592,7 +1622,7 @@ def scan_plugins(profile: ProfileInfo, extra_patches: List[str]) -> List[PluginI
                 ids += [e["id"] for e in entries
                         if e.get("id") and re.match(r"^[A-Za-z0-9_-]+$", e["id"])]
         for pid in ids:
-            plugins.setdefault(pid, PluginInfo(pid, bundle, desc, home, True, "bundle", version, latest))
+            plugins.setdefault(pid, PluginInfo(pid, bundle, desc, home, True, "bundle", version, latest, disp))
 
     # 1b) 兜底：若按 bundle 文件没扫到任何插件（新建独立 profile 常见），
     # 以 dsh --dump-config 的实际生效配置为准补齐插件清单。
@@ -1620,7 +1650,7 @@ def scan_plugins(profile: ProfileInfo, extra_patches: List[str]) -> List[PluginI
                     if pdir:
                         desc, home, version = _pkg_meta(os.path.join(pdir, "package.json"))
                 plugins[pid] = PluginInfo(pid, pkg, desc, home, True, "自定义", version,
-                                          market.get(pkg, ""))
+                                          market.get(pkg, ""), _pkg_display_name(pkg, profile.name))
             if e.get("disabled") is not None:
                 plugins[pid].enabled = not e["disabled"]
                 plugins[pid].source = "自定义" if pf not in patch_files[:2] else "用户 patch"
@@ -1971,7 +2001,7 @@ class LauncherApp(tk.Tk):
 
     def _build_about_tab(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text=T("DSH Web 配置启动器"), style="Title.TLabel").pack(anchor=tk.W, pady=(4, 2))
-        ttk.Label(parent, text=T("版本 v2.0  ·  作者：Bi"), style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(parent, text=T("版本 v3.0  ·  作者：Bi"), style="Section.TLabel").pack(anchor=tk.W)
         info = (
             T("制作时间：2026-11-29\n\n")
             + T("软件说明：本启动器为 DSH Web 提供图形化管理：选择/新建预设配置、按 dsh 四层机制生成配置快照、勾选启用或禁用插件与功能、管理独立 Profile、查看运行中的 dsh 进程并支持重启、开机启动与 Windows 服务注册、系统托盘常驻、中英文界面切换。\n\n")
@@ -2325,17 +2355,19 @@ class LauncherApp(tk.Tk):
         panes.add(tree_frame, weight=3)
         tree_wrap = ttk.Frame(tree_frame)
         tree_wrap.pack(fill=tk.BOTH, expand=True)
-        columns = ("enabled", "id", "package", "source", "version", "update")
+        columns = ("enabled", "name", "id", "package", "source", "version", "update")
         self.plugin_tree = ttk.Treeview(tree_wrap, columns=columns, show="headings", selectmode="browse")
         self.plugin_tree.heading("enabled", text=T("启用"), command=lambda: self._sort_by_column("enabled"))
+        self.plugin_tree.heading("name", text=T("名称"), command=lambda: self._sort_by_column("name"))
         self.plugin_tree.heading("id", text=T("插件 ID"), command=lambda: self._sort_by_column("id"))
         self.plugin_tree.heading("package", text=disp_key("来源包"), command=lambda: self._sort_by_column("package"))
         self.plugin_tree.heading("source", text=disp_key("来源"), command=lambda: self._sort_by_column("source"))
         self.plugin_tree.heading("version", text=T("版本"), command=lambda: self._sort_by_column("version"))
         self.plugin_tree.heading("update", text=T("可更新"), command=lambda: self._sort_by_column("update"))
         self.plugin_tree.column("enabled", width=50, anchor=tk.CENTER)
-        self.plugin_tree.column("id", width=170, anchor=tk.W)
-        self.plugin_tree.column("package", width=180, anchor=tk.W)
+        self.plugin_tree.column("name", width=150, anchor=tk.W)
+        self.plugin_tree.column("id", width=150, anchor=tk.W)
+        self.plugin_tree.column("package", width=150, anchor=tk.W)
         self.plugin_tree.column("source", width=80, anchor=tk.W)
         self.plugin_tree.column("version", width=80, anchor=tk.W)
         self.plugin_tree.column("update", width=90, anchor=tk.W)
@@ -2613,11 +2645,11 @@ class LauncherApp(tk.Tk):
             p.enabled = enabled
             if self.plugin_tree.exists(p.pid):
                 self.plugin_tree.set(p.pid, "enabled", "✓" if enabled else "✗")
-        self._persist_plugin_toggles()
+        self._persist_toggles_auto()
         self._populate_plugin_tree()
         verb = T("启用") if enabled else T("禁用")
         messagebox.showinfo(APP_TITLE, f"{T('已将当前显示的 ')}{len(rows)}{T(' 个插件全部设为')}{verb}。\n\n"
-                                        + T("隐藏的插件未改动；记得点下方“保存为长期配置”才会写入 patch。"))
+                                        + T("隐藏的插件未改动；改动已自动保存。"))
 
     def _populate_plugin_tree(self) -> None:
         """按搜索关键字 / 来源 / 状态过滤并排序后重建列表。"""
@@ -2629,6 +2661,8 @@ class LauncherApp(tk.Tk):
         reverse = getattr(self, "_sort_reverse", False)
         if key == "enabled":
             rows.sort(key=lambda p: (p.enabled, p.pid.lower()), reverse=reverse)
+        elif key == "name":
+            rows.sort(key=lambda p: ((p.display_name or p.pid).lower(), p.pid.lower()), reverse=reverse)
         elif key == "package":
             rows.sort(key=lambda p: ((p.package or "").lower(), p.pid.lower()), reverse=reverse)
         elif key == "source":
@@ -2645,7 +2679,8 @@ class LauncherApp(tk.Tk):
         self.plugin_tree.delete(*self.plugin_tree.get_children())
         for p in rows:
             self.plugin_tree.insert("", tk.END, iid=p.pid,
-                                    values=("✓" if p.enabled else "✗", p.pid, p.package or "—",
+                                    values=("✓" if p.enabled else "✗", p.display_name or "—",
+                                            p.pid, p.package or "—",
                                             p.source, p.version or "—", _update_label(p)))
         shown = len(rows)
         total = len(getattr(self, "_plugin_cache", {}))
@@ -2662,7 +2697,7 @@ class LauncherApp(tk.Tk):
         self._populate_plugin_tree()
 
     def _sort_by_column(self, col: str) -> None:
-        mapping = {"enabled": "enabled", "id": "id", "package": "package", "source": "source",
+        mapping = {"enabled": "enabled", "name": "name", "id": "id", "package": "package", "source": "source",
                    "version": "version", "update": "update"}
         key = mapping.get(col, "id")
         if getattr(self, "_sort_key", "") == key:
@@ -2713,7 +2748,7 @@ class LauncherApp(tk.Tk):
             return
         plugin.enabled = not plugin.enabled
         self.plugin_tree.set(iid, "enabled", "✓" if plugin.enabled else "✗")
-        self._persist_plugin_toggles()
+        self._persist_toggles_auto()
         self._on_plugin_select()
 
     def _on_plugin_select(self) -> None:
@@ -2839,16 +2874,12 @@ class LauncherApp(tk.Tk):
                 + f"{T('已写入 ')}{count}{T(' 项。')}")
         return True
 
-    def _save_plugin_config(self) -> None:
-        """把当前勾选状态写成一个长期 patch 文件，并挂到当前预设。"""
+    def _write_preset_plugin_patch(self, name: str, show_message: bool = False) -> bool:
+        """内置 profile：把当前勾选写成 configs/ 下的 patch 并挂到当前预设。返回是否成功。"""
         preset = self._current_preset()
         cache = getattr(self, "_plugin_cache", {})
         if not preset or not cache:
-            return
-        if self._is_independent_profile(self.profile_combo.get() or preset.profile):
-            self._persist_plugin_toggles(show_message=True)
-            return
-        name = self.config_name_var.get().strip() or "我的插件配置"
+            return False
         filename = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", name).strip("_") or "config"
         path = os.path.join(PATCH_DIR, filename + ".yml")
         payload = [
@@ -2863,8 +2894,9 @@ class LauncherApp(tk.Tk):
         try:
             write_patch(path, payload, comment)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror(APP_TITLE, f"{T('保存配置失败：\n')}{exc}")
-            return
+            if show_message:
+                messagebox.showerror(APP_TITLE, f"{T('保存配置失败：\n')}{exc}")
+            return False
 
         # 若当前预设已引用同名旧配置则替换，否则追加
         existing = [p for p in preset.patches if os.path.abspath(resolve_patch(p) or p) == os.path.abspath(path)]
@@ -2875,8 +2907,35 @@ class LauncherApp(tk.Tk):
             preset.patches.append(os.path.relpath(path, HERE))
         save_presets(self.presets)
         self._on_select()
-        messagebox.showinfo(APP_TITLE,
-                            f"{T('配置“')}{name}{T('”已保存并长期存储：\n')}{path}{T('\n\n已挂到预设“')}{preset.name}{T('”，下次启动自动叠加。')}")
+        if show_message:
+            messagebox.showinfo(APP_TITLE,
+                                f"{T('配置“')}{name}{T('”已保存并长期存储：\n')}{path}{T('\n\n已挂到预设“')}{preset.name}{T('”，下次启动自动叠加。')}")
+        return True
+
+    def _persist_toggles_auto(self) -> None:
+        """点击“启用/禁用”后自动持久化：独立 profile 写自身配置，内置 profile 写 patch 挂当前预设。"""
+        profile = self.profile_combo.get() if hasattr(self, "profile_combo") else ""
+        if self._is_independent_profile(profile):
+            self._persist_plugin_toggles()
+            return
+        preset = self._current_preset()
+        if not preset:
+            return
+        # 文件名以预设名固定，重复点击覆盖同一文件，不累积
+        base = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", preset.name).strip("_") or "config"
+        self._write_preset_plugin_patch(base + "_插件配置", show_message=False)
+
+    def _save_plugin_config(self) -> None:
+        """手动保存（保留按钮作为显式命名入口）：独立 profile 写自身配置；内置 profile 写 patch。"""
+        preset = self._current_preset()
+        cache = getattr(self, "_plugin_cache", {})
+        if not preset or not cache:
+            return
+        if self._is_independent_profile(self.profile_combo.get() or preset.profile):
+            self._persist_plugin_toggles(show_message=True)
+            return
+        name = self.config_name_var.get().strip() or "我的插件配置"
+        self._write_preset_plugin_patch(name, show_message=True)
 
     # ---- 预设管理 ----
     def _new_preset(self) -> None:
@@ -3448,16 +3507,16 @@ class LauncherApp(tk.Tk):
             if sys.platform == "win32" and show_console:
                 # 用可见 PowerShell 窗口启动：-NoExit 让窗口在 dsh 退出后仍保持打开，
                 # 便于阅读日志和手动关闭。dsh 是 .CMD，用 & 调用；参数逐个单引号包裹。
-                inner = ("Set-Location " + ps_quote(HERE) + "; "
+                inner = ("Set-Location " + ps_quote(LAUNCH_CWD) + "; "
                          "$host.UI.RawUI.WindowTitle = " + ps_quote("DSH Web - " + profile) + "; "
                          "& " + ps_quote(cmd[0]) + " " + " ".join(ps_quote(a) for a in cmd[1:]))
                 subprocess.Popen(["powershell", "-NoProfile", "-NoExit", "-Command", inner],
-                                 cwd=HERE, creationflags=subprocess.CREATE_NEW_CONSOLE)
+                                 cwd=LAUNCH_CWD, creationflags=subprocess.CREATE_NEW_CONSOLE)
             else:
                 # 关键修复：给 dsh 一个独立控制台。GUI 继承父句柄时没有控制台，
                 # .CMD 子进程会静默失败（表现就是“点了启动没反应”）。
                 flags = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
-                subprocess.Popen(cmd, cwd=HERE, creationflags=flags)
+                subprocess.Popen(cmd, cwd=LAUNCH_CWD, creationflags=flags)
             log = os.path.join(HERE, "launch_history.log")
             with open(log, "a", encoding="utf-8") as fh:
                 mode = T("PowerShell窗口") if show_console else T("独立控制台")
@@ -3491,7 +3550,7 @@ def run_preset_headless(name: str, port: str = "", no_open: bool = True) -> None
     if dsh_exe:
         cmd[0] = dsh_exe
     try:
-        subprocess.run(cmd, cwd=HERE)
+        subprocess.run(cmd, cwd=LAUNCH_CWD)
     except Exception:  # noqa: BLE001
         pass
 

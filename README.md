@@ -9,8 +9,8 @@ A small GUI tool for everyday users: pick a **preset**, toggle **plugins & featu
 ## 功能 / Features
 
 - **预设管理 Presets**：新建 / 复制 / 删除预设，每个预设包含 profile、patch 层、端口与浏览器选项；支持搜索。 Create / copy / delete presets; each holds a profile, patch layers, port and browser options; searchable.
-- **插件配置 Plugins**：自动扫描本机 dsh 的插件/功能（bundle + 用户 patch），勾选即可切换启用/禁用；支持搜索、按来源/状态过滤、多列排序；查看插件描述并一键打开发布页。 Auto-scan local plugins/features (bundles + user patches), toggle enable/disable by clicking; search, filter by source/status, multi-column sort; view descriptions and open homepages.
-- **长期配置 Persistent config**：勾选结果保存为 dsh 原生格式的 patch，存放到 `configs/`，通过 `--patch` 叠加，随时可回退，不污染原配置。 Save toggles as native dsh patches in `configs/`, applied via `--patch` — fully reversible, original config untouched.
+- **插件配置 Plugins**：自动扫描本机 dsh 的插件/功能（bundle + 用户 patch），点击「启用」列切换开关即**自动保存**（独立 profile 写自身配置、命令无需 `--patch`；内置 profile 写 `configs/` 并挂当前预设），无需再点保存；有中文名的插件在「名称」列显示中文；支持搜索、按来源/状态过滤、多列排序；查看描述并一键打开发布页。 Auto-scan plugins/features; clicking the enable column **auto-saves** (isolated profile writes its own config, no `--patch` needed; built-in profile writes `configs/` and attaches to the preset); Chinese names shown in the Name column when available; search, filter, multi-column sort, view descriptions and open homepages.
+- **长期配置 Persistent config**：内置 profile 的勾选结果自动保存为 dsh 原生格式的 patch，存放到 `configs/`，通过 `--patch` 叠加，随时可回退，不污染原配置；独立 profile 直接写入自身 `cordis.patch.yml`。 Built-in profiles auto-save toggles as native dsh patches in `configs/` applied via `--patch` (reversible, original untouched); isolated profiles write directly to their own `cordis.patch.yml`.
 - **多实例并行 Multi-instance**：每个预设可设独立端口（固定 / `auto` 自动分配 / 留空默认 3080），支持"不自动打开浏览器"；启动前做端口占用预检。 Per-preset port (fixed / `auto` / empty=3080), "do not open browser" option, and pre-launch port-conflict check.
 - **中英切换 Bilingual UI**：右上角下拉框一键切换中文 / English，选择自动保存到 `settings.json`。 Switch between 中文 / English from the top-right dropdown; the choice is saved to `settings.json`.
 - **独立 Profile Isolated profiles**：新建预设时可直接创建一个全新的独立 `--profile`（通过 `dsh --profile <name> --from-default-profile web`），拥有独立的配置目录，与 web/desktop 隔离，并克隆 web 的 bundle 列表与依赖声明。启动前自动把 web 的 `node_modules` **物理复制**一份给独立 profile（旧版 junction 会自动迁移为实体副本），因此**无需重装即可看到 web 已安装的插件**，且在新实例里安装/卸载/更新插件**不会污染 web 默认实例**；插件开关写在各自 profile 的 `cordis.patch.yml`，两层互不影响。内置 profile 绝不被触碰。 When creating a preset, you can create a brand-new isolated `--profile` via `dsh --profile <name> --from-default-profile web`, with its own config directory, cloning web's bundle list and dependency declarations. Before launch, web's `node_modules` is **physically copied** into the isolated profile (legacy junctions auto-migrated to real copies), so **already-installed plugins appear without reinstalling**, and installing/uninstalling/updating plugins in the new instance **never pollutes the default web instance**; plugin toggles are written to each profile's own `cordis.patch.yml`. Built-in profiles are never touched.
@@ -19,7 +19,6 @@ A small GUI tool for everyday users: pick a **preset**, toggle **plugins & featu
 - **系统托盘 System tray**：关闭窗口默认隐藏到托盘（右下角图标，左键恢复 / 右键菜单），可在启动选项里改为直接退出。 Closing the window hides to the tray by default (click to restore / right-click menu); change to quit directly in the launch options.
 - **插件版本与更新 Plugin versions & updates**：插件页显示已安装版本号与「可更新」提示（对比 dsh-market 发现缓存），选中可更新插件可一键更新。 The Plugins tab shows installed versions and "updatable" hints (vs. the dsh-market discovery cache); select an updatable plugin to update it in one click.
 - **配置整理 Organizer**：独立 Tab 按四层维度（Bundle/Profile/Home/Patch）管理所有配置文件，支持新建/重命名/删除/打开，并可列出与清理冗余的独立 profile（内置 profile  protected）。 A dedicated tab manages all config files by the four layers (Bundle/Profile/Home/Patch) — create/rename/delete/open — and lists/cleans redundant isolated profiles (built-in profiles are protected).
-- **关于页 About**：版本、制作时间、软件说明与项目地址（GitHub / 吾爱破解）。 version, date, description and project links (GitHub / 52pojie).
 - **零依赖 Zero dependency**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；服务功能可选依赖 pywin32（托盘优先用 pywin32，缺库则自动改为直接退出）。 Python 3 + tkinter (bundled with official Windows Python), no third-party libs required; pywin32 only for the optional service feature (tray uses pywin32 when available, otherwise falls back to quit).
 
 ## 快速开始 / Quick start
@@ -56,6 +55,9 @@ Multi-instance uses the web app's `--port` argument (passed through after all `-
 ```sh
 dsh --profile web --patch configs/xxx.yml --port 8081 --no-open
 ```
+
+**会话目录 / Session directory**：dsh 按启动时的 cwd 分目录保存对话（`~/.dsh/sessions/<cwd编码>`）。启动器统一用软件目录的上级目录作为 dsh 的工作目录，因此在启动器里启动的 web 与桌面版 web 共享同一份对话记录。
+dsh stores conversations per launch cwd (`~/.dsh/sessions/<cwd-encoded>`). The launcher uses the parent folder of the app directory as dsh's cwd, so web launched here shares the same conversation history as the desktop web.
 
 ## 文件说明 / Files
 
