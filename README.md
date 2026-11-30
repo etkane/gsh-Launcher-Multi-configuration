@@ -19,7 +19,7 @@ A small GUI tool for everyday users: pick a **preset**, toggle **plugins & featu
 - **系统托盘 System tray**：关闭窗口默认隐藏到托盘（右下角图标，左键恢复 / 右键菜单），可在启动选项里改为直接退出。 Closing the window hides to the tray by default (click to restore / right-click menu); change to quit directly in the launch options.
 - **插件版本与更新 Plugin versions & updates**：插件页显示已安装版本号与「可更新」提示（对比 dsh-market 发现缓存），选中可更新插件可一键更新。 The Plugins tab shows installed versions and "updatable" hints (vs. the dsh-market discovery cache); select an updatable plugin to update it in one click.
 - **配置整理 Organizer**：独立 Tab 按四层维度（Bundle/Profile/Home/Patch）管理所有配置文件，支持新建/重命名/删除/打开，并可列出与清理冗余的独立 profile（内置 profile  protected）。 A dedicated tab manages all config files by the four layers (Bundle/Profile/Home/Patch) — create/rename/delete/open — and lists/cleans redundant isolated profiles (built-in profiles are protected).
-- **关于页 About**：「配置整理」之后的 Tab，记录作者 Bi、微信号 kanebi、版本、制作时间、软件说明与项目地址（GitHub / 吾爱破解）。 The About tab (after Organizer) records author Bi, WeChat ID kanebi, version, date, description and project links (GitHub / 52pojie).
+- **关于页 About**：版本、制作时间、软件说明与项目地址（GitHub / 吾爱破解）。 version, date, description and project links (GitHub / 52pojie).
 - **零依赖 Zero dependency**：Python 3 + tkinter（Windows 官方 Python 自带），无需第三方库；服务功能可选依赖 pywin32（托盘优先用 pywin32，缺库则自动改为直接退出）。 Python 3 + tkinter (bundled with official Windows Python), no third-party libs required; pywin32 only for the optional service feature (tray uses pywin32 when available, otherwise falls back to quit).
 
 ## 快速开始 / Quick start
