@@ -17,6 +17,7 @@ DSH Web 配置启动器（增强版）
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
@@ -338,7 +339,8 @@ EN_DICT.update({
     "外部创建": "Created externally",
     "独立 Profile": "Isolated Profile",
     " 关于 ": " About ",
-    "版本 v1.9  ·  作者：Bi": "Version v1.9  ·  Author: Bi",
+    "版本 v2.0  ·  作者：Bi": "Version v2.0  ·  Author: Bi",
+    "微信号：": "WeChat ID: ",
     "制作时间：2026-11-29\n\n": "Built: 2026-11-29\n\n",
     "软件说明：本启动器为 DSH Web 提供图形化管理：选择/新建预设配置、按 dsh 四层机制生成配置快照、勾选启用或禁用插件与功能、管理独立 Profile、查看运行中的 dsh 进程并支持重启、开机启动与 Windows 服务注册、系统托盘常驻、中英文界面切换。\n\n": "Description: This launcher provides GUI management for DSH Web: select/create preset configs, generate config snapshots by dsh four-layer mechanism, toggle plugins/features, manage isolated Profiles, view and restart running dsh processes, autostart and Windows service registration, system tray, and zh/en UI switching.\n\n",
     "所有额外配置均保存在软件目录 configs/ 下，通过 --patch 叠加，绝不修改 dsh 默认的 web/desktop 配置。\n\n": "All extra configs are saved under the software folder configs/ and applied via --patch; dsh default web/desktop configs are never modified.\n\n",
@@ -351,6 +353,15 @@ EN_DICT.update({
 EN_DICT.update({
     "    本文件层：": "    File layer: ",
     "# 说明：本文件仅含该层条目，与其它层文件以多个 --patch 依次叠加；在 dsh Web UI 的改动只影响本实例。\n": "# Note: this file contains only this layer entries; layers stack via multiple --patch in order; dsh Web UI changes affect only this instance.\n",
+})
+EN_DICT.update({
+    "独立 Profile 的插件开关已写入该 profile 自身配置，启动命令无需 --patch。": "Plugin toggles saved into this profile's own config; no --patch needed.",
+    "独立 Profile 未更改任何插件开关。": "No plugin toggles changed for this profile.",
+    "写入 profile 配置失败：\n": "Failed to write profile config:\n",
+    "仅独立 profile（非 web/desktop 等内置）支持直接写入 profile 配置。": "Only independent profiles (not built-in web/desktop) support direct profile config.",
+    "已写入 ": "Saved ",
+    " 项。": " item(s).",
+    "点“启用”列切换：独立 profile 直接写入自身配置；内置 profile 保存为自定义 patch；双击查看说明/发布页": "Click the Enabled column to toggle: independent profiles write directly to their own config; built-in profiles save as a custom patch; double-click a row for details/homepage",
 })
 def T(text: str) -> str:
     """Translate a display string. Chinese keys are identity in zh mode."""
@@ -582,32 +593,75 @@ def _clone_profile_bundles(src_profile: str, dst_dir: str) -> bool:
         return False
 
 
-def _link_profile_node_modules(src_profile: str, dst_dir: str) -> bool:
-    """把来源 profile 的 node_modules 以目录联接（junction）挂到新 profile。
+def _clone_profile_dependencies(src_profile: str, dst_dir: str) -> bool:
+    """把来源 profile 的 dependencies 声明克隆到独立 profile 的 package.json。
 
-    dsh 从 <profile>/node_modules 解析 bundle；新建独立 profile 克隆了 web 的
-    bundle 列表却没有 node_modules，导致 "cannot resolve profile bundle"。
-    用 junction 共享来源 profile 的已装插件，避免重复安装；junction 由 Windows
-    CREATION 在文件系统层维护，不修改 dsh 默认区域的任何配置文件内容。
-    失败（无来源、非 Windows、无权限）时静默返回 False，不影响 profile 创建。
+    dsh 插件管理器按 package.json 的 dependencies 判断“已安装插件”，而
+    --from-default-profile 只克隆 bundle 列表、不写 dependencies，导致独立
+    profile 在 dsh Web UI 插件页看不到用户插件，也无法开关。这里把来源的
+    dependencies 原样克隆过来；node_modules 已由 junction 共享，不会重复安装。
     """
     try:
-        if os.name != "nt":
+        src_pkg = os.path.join(DSH_HOME, "profiles", src_profile, "package.json")
+        dst_pkg = os.path.join(dst_dir, "package.json")
+        if not os.path.isfile(src_pkg) or not os.path.isfile(dst_pkg):
             return False
-        src_nm = os.path.join(DSH_HOME, "profiles", src_profile, "node_modules")
-        dst_nm = os.path.join(dst_dir, "node_modules")
-        if not os.path.isdir(src_nm) or os.path.exists(dst_nm):
+        with open(src_pkg, "r", encoding="utf-8") as f:
+            src = json.load(f)
+        with open(dst_pkg, "r", encoding="utf-8") as f:
+            dst = json.load(f)
+        deps = src.get("dependencies")
+        if not isinstance(deps, dict) or not deps:
             return False
-        # PowerShell New-Item Junction 已实测可用；cmd mklink 在 MSYS 下有转义问题
-        ps = ("New-Item -ItemType Junction -Path '{}' -Target '{}' "
-              "-ErrorAction Stop | Out-Null").format(dst_nm, src_nm)
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                           cwd=HERE, capture_output=True, text=True, timeout=60)
-        if r.returncode == 0 and os.path.isdir(dst_nm):
-            return True
-        return False
+        if dst.get("dependencies") == deps:
+            return False
+        dst["dependencies"] = deps
+        with open(dst_pkg, "w", encoding="utf-8") as f:
+            json.dump(dst, f, ensure_ascii=False, indent=2)
+        return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def _is_reparse_point(path: str) -> bool:
+    """判断路径是否为 Windows 重新解析点（junction / symlink）。"""
+    try:
+        if os.name != "nt":
+            return os.path.islink(path)
+        attrs = ctypes.windll.kernel32.GetFileAttributesW(ctypes.c_wchar_p(path))
+        return attrs != -1 and bool(attrs & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _copy_profile_node_modules(src_profile: str, dst_dir: str) -> bool:
+    """物理复制来源 profile 的 node_modules 到独立 profile（不再用 junction）。
+
+    ⚠️ 隔离关键：junction 让独立 profile 与 web 指向同一物理目录，任何在独立
+    profile 里的插件安装/卸载/更新都会直接改写 web 的 node_modules，污染默认
+    web 实例。为保证 web 稳定，这里改为真实复制——每个独立 profile 拥有自己的
+    node_modules 副本，插件改动只落在本 profile 内，与 web 互不影响。
+    旧版已经建了 junction 的，先 os.rmdir 摘掉链接（不删目标内容）再复制实体。
+    失败（无来源、无权限、空间不足）时静默返回 False，不影响 profile 创建。
+    """
+    try:
+        src_nm = os.path.join(DSH_HOME, "profiles", src_profile, "node_modules")
+        dst_nm = os.path.join(dst_dir, "node_modules")
+        if not os.path.isdir(src_nm):
+            return False
+        if _is_reparse_point(dst_nm):
+            # 旧 junction：只摘链接，绝不删目标（web）里的文件
+            os.rmdir(dst_nm)
+        if os.path.exists(dst_nm):
+            return False
+        shutil.copytree(src_nm, dst_nm, symlinks=False)
+        return os.path.isdir(dst_nm) and not _is_reparse_point(dst_nm)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# 兼容旧调用点：名字保留，实现已改为物理复制。
+_link_profile_node_modules = _copy_profile_node_modules
 
 
 def ensure_profile_plugin_access(profile: str) -> bool:
@@ -615,20 +669,28 @@ def ensure_profile_plugin_access(profile: str) -> bool:
 
     对「本启动器创建、克隆了 web bundle 列表」的独立 profile：若它没有
     node_modules，dsh 会把全部 bundle 判为 cannot resolve 并跳过，导致插件不可见。
-    此时从 web 给它的 node_modules 建 junction 共享已装插件。系统内置 profile
-    （web/desktop/rescue/acp/sdk…）一律不碰；已有 node_modules 的也不覆盖。
+    此时从 web 物理复制一份 node_modules 给它（独立副本，与 web 隔离，插件改动
+    不会污染 web）。若发现旧版留下的 junction，先摘链接再换成实体副本。
+    系统内置 profile（web/desktop/rescue/acp/sdk…）一律不碰。
     """
     low = (profile or "").strip().lower()
     if not low or low in SHIPPED_PROFILE_NAMES or low == "rescue":
         return False
     pd = os.path.join(DSH_HOME, "profiles", profile)
     nm = os.path.join(pd, "node_modules")
-    if not os.path.isdir(pd) or os.path.exists(nm):
+    if not os.path.isdir(pd):
         return False
     # 只处理含 package.json 且确实克隆了 bundle 的独立 profile
     if not os.path.isfile(os.path.join(pd, "package.json")):
         return False
-    return _link_profile_node_modules("web", pd)
+    # 旧版新建的独立 profile 没有 dependencies 声明 → dsh UI 插件页看不到插件，补克隆。
+    _clone_profile_dependencies("web", pd)
+    # 旧版留下的 junction：换成实体副本，避免插件改动污染 web。
+    if _is_reparse_point(nm):
+        return _copy_profile_node_modules("web", pd)
+    if os.path.exists(nm):
+        return False
+    return _copy_profile_node_modules("web", pd)
 
 
 def create_isolated_profile(name: str, template: str) -> Tuple[bool, str]:
@@ -663,11 +725,13 @@ def create_isolated_profile(name: str, template: str) -> Tuple[bool, str]:
                       mh, ensure_ascii=False, indent=2)
     except Exception:  # noqa: BLE001
         pass
-    # 继承来源 profile（如 web）当前已安装的插件：克隆其 bundle 列表。
+    # 继承来源 profile（如 web）当前已安装的插件：克隆其 bundle 列表与 dependencies 声明。
     _clone_profile_bundles(template or "web", profile_dir)
-    # 共享来源 profile 的已装插件：给新 profile 的 node_modules 建 junction，
-    # 否则克隆的 bundle 会因缺少依赖被 dsh 全部跳过（cannot resolve profile bundle）。
-    _link_profile_node_modules(template or "web", profile_dir)
+    _clone_profile_dependencies(template or "web", profile_dir)
+    # 物理复制来源 profile 的已装插件：否则克隆的 bundle 会因缺少依赖被 dsh
+    # 全部跳过（cannot resolve profile bundle）。用独立副本而非 junction，确保
+    # 新实例里的插件安装/卸载不会污染 web 默认实例。
+    _copy_profile_node_modules(template or "web", profile_dir)
     return True, ""
 
 
@@ -700,6 +764,90 @@ def config_layer_of(path: str) -> str:
         if zh in head:
             return key
     return "patch"
+
+
+
+def is_independent_profile(profile_name: str) -> bool:
+    """是否为本启动器创建、可安全写入自身 cordis.patch.yml 的独立 profile。"""
+    name = (profile_name or "").strip()
+    if not name or name.lower() in SHIPPED_PROFILE_NAMES or name.lower() == "rescue":
+        return False
+    pdir = os.path.join(DSH_HOME, "profiles", name)
+    return os.path.isfile(os.path.join(pdir, "dsh-launcher-created.json"))
+
+
+def save_plugins_to_profile(profile_name: str,
+                            changes: Dict[str, Tuple[bool, str]]) -> Tuple[int, str]:
+    """把插件开关增量合并进独立 profile 自身的 cordis.patch.yml。
+
+    changes: {plugin_id: (enabled, package_name)}。只写状态真正变化的条目，
+    并在保留原有 config/注释的前提下修改或追加 disabled 行。
+    返回 (写入条数, 错误信息)；非独立 profile 直接返回 (0, 提示)。
+    """
+    if not is_independent_profile(profile_name):
+        return 0, T("仅独立 profile（非 web/desktop 等内置）支持直接写入 profile 配置。")
+    if not changes:
+        return 0, ""
+    pdir = os.path.join(DSH_HOME, "profiles", profile_name)
+    path = os.path.join(pdir, "cordis.patch.yml")
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8-sig") as fh:
+                lines = fh.read().replace("\r\n", "\n").split("\n")
+        else:
+            lines = [
+                "# Your patch layer for this dsh profile, applied after every bundle layer:",
+                "# a top-level YAML array of loader patch entries (id-targeted config",
+                "# overrides, disables, and insert lists; `!!js` expressions allowed).",
+            ]
+        # dsh 初始化 profile 时会写入一行 "[]" 空数组占位；如果在其后追加
+        # "- id:" 条目，就形成非法 YAML（完整文档 "[]" 后不能再接数组条目），
+        # 导致 dsh 启动报 "end of the stream or a document separator is expected"。
+        # 这里在建立行索引之前统一移除该占位行，保证写回的是合法顶层数组。
+        lines = [ln for ln in lines if ln.strip() != "[]"]
+        # 建立顶层条目块索引
+        starts = []
+        for i, line in enumerate(lines):
+            if line.startswith("- id:"):
+                pid = line[5:].strip().strip("'\"")
+                starts.append((i, pid))
+        blocks = {}
+        for j, (idx, pid) in enumerate(starts):
+            end = starts[j + 1][0] if j + 1 < len(starts) else len(lines)
+            blocks[pid] = (idx, end)
+
+        edits = []   # (start, end, replacement lines)
+        appends = []
+        for pid, (enabled, package) in changes.items():
+            disabled_line = "  disabled: " + ("false" if enabled else "true")
+            if pid in blocks:
+                s, e = blocks[pid]
+                found = False
+                for k in range(s + 1, e):
+                    if re.match(r"^  disabled:\s*", lines[k]):
+                        edits.append((k, k + 1, [disabled_line]))
+                        found = True
+                        break
+                if not found:
+                    edits.append((s + 1, s + 1, [disabled_line]))
+            else:
+                appends.append("- id: " + pid)
+                if package:
+                    appends.append("  name: " + json.dumps(package, ensure_ascii=False))
+                appends.append(disabled_line)
+
+        for s, e, repl in sorted(edits, key=lambda x: x[0], reverse=True):
+            lines[s:e] = repl
+        if appends:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines.extend(appends)
+        os.makedirs(pdir, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join(lines) + "\n")
+        return len(changes), ""
+    except Exception as exc:  # noqa: BLE001
+        return 0, str(exc)
 
 
 APP_TITLE = T("DSH Web 配置启动器")
@@ -1823,7 +1971,7 @@ class LauncherApp(tk.Tk):
 
     def _build_about_tab(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text=T("DSH Web 配置启动器"), style="Title.TLabel").pack(anchor=tk.W, pady=(4, 2))
-        ttk.Label(parent, text=T("版本 v1.9  ·  作者：Bi"), style="Section.TLabel").pack(anchor=tk.W)
+        ttk.Label(parent, text=T("版本 v2.0  ·  作者：Bi"), style="Section.TLabel").pack(anchor=tk.W)
         info = (
             T("制作时间：2026-11-29\n\n")
             + T("软件说明：本启动器为 DSH Web 提供图形化管理：选择/新建预设配置、按 dsh 四层机制生成配置快照、勾选启用或禁用插件与功能、管理独立 Profile、查看运行中的 dsh 进程并支持重启、开机启动与 Windows 服务注册、系统托盘常驻、中英文界面切换。\n\n")
@@ -1834,6 +1982,7 @@ class LauncherApp(tk.Tk):
         links = [
             (T("GitHub 地址："), "https://github.com/etkane/gsh-Launcher-Multi-configuration"),
             (T("吾爱破解："), "https://www.52pojie.cn/thread-2139493-1-1.html"),
+            (T("微信号："), "kanebi"),
         ]
         for cap, url in links:
             row = ttk.Frame(parent)
@@ -2156,7 +2305,7 @@ class LauncherApp(tk.Tk):
         # 第二行：提示 + 快捷筛选按钮 + 计数
         hint = ttk.Frame(parent)
         hint.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(hint, text=T("点“启用”列切换，保存后生成到该预设的自定义 patch；双击某行查看说明/发布页"),
+        ttk.Label(hint, text=T("点“启用”列切换：独立 profile 直接写入自身配置；内置 profile 保存为自定义 patch；双击查看说明/发布页"),
                   style="Sub.TLabel").pack(side=tk.LEFT)
         # 批量操作：只作用于当前筛选/排序后“显示出来”的插件，隐藏的不受影响
         batch = ttk.Frame(parent)
@@ -2418,6 +2567,7 @@ class LauncherApp(tk.Tk):
             if override.get("homepage"):
                 p.homepage = override["homepage"]
         self._plugin_cache = {p.pid: p for p in plugins}
+        self._plugin_baseline = {pid: p.enabled for pid, p in self._plugin_cache.items()}
         # 动态更新来源下拉（保留当前选择，若已失效则回到“全部”）
         sources = sorted({p.source for p in plugins if p.source}) or ["bundle"]
         keys = ["全部"] + sources
@@ -2463,6 +2613,7 @@ class LauncherApp(tk.Tk):
             p.enabled = enabled
             if self.plugin_tree.exists(p.pid):
                 self.plugin_tree.set(p.pid, "enabled", "✓" if enabled else "✗")
+        self._persist_plugin_toggles()
         self._populate_plugin_tree()
         verb = T("启用") if enabled else T("禁用")
         messagebox.showinfo(APP_TITLE, f"{T('已将当前显示的 ')}{len(rows)}{T(' 个插件全部设为')}{verb}。\n\n"
@@ -2562,6 +2713,7 @@ class LauncherApp(tk.Tk):
             return
         plugin.enabled = not plugin.enabled
         self.plugin_tree.set(iid, "enabled", "✓" if plugin.enabled else "✗")
+        self._persist_plugin_toggles()
         self._on_plugin_select()
 
     def _on_plugin_select(self) -> None:
@@ -2656,11 +2808,45 @@ class LauncherApp(tk.Tk):
         self._save_meta_override()
         self._scan_plugins()
 
+    def _is_independent_profile(self, profile_name: str = "") -> bool:
+        if not profile_name:
+            profile_name = self.profile_combo.get() if hasattr(self, "profile_combo") else ""
+        return is_independent_profile(profile_name)
+
+    def _persist_plugin_toggles(self, show_message: bool = False) -> bool:
+        """独立 profile：把变化的插件开关直接写进该 profile 自身配置。"""
+        profile = self.profile_combo.get() if hasattr(self, "profile_combo") else ""
+        if not self._is_independent_profile(profile):
+            return False
+        cache = getattr(self, "_plugin_cache", {})
+        baseline = getattr(self, "_plugin_baseline", {})
+        changes = {pid: (p.enabled, p.package)
+                   for pid, p in cache.items()
+                   if pid in baseline and baseline[pid] != p.enabled}
+        if not changes:
+            if show_message:
+                messagebox.showinfo(APP_TITLE, T("独立 Profile 未更改任何插件开关。"))
+            return True
+        count, err = save_plugins_to_profile(profile, changes)
+        if err:
+            messagebox.showerror(APP_TITLE, f"{T('写入 profile 配置失败：\n')}{err}")
+            return False
+        self._plugin_baseline = {pid: p.enabled for pid, p in cache.items()}
+        if show_message:
+            messagebox.showinfo(
+                APP_TITLE,
+                f"{T('独立 Profile 的插件开关已写入该 profile 自身配置，启动命令无需 --patch。')}\n\n"
+                + f"{T('已写入 ')}{count}{T(' 项。')}")
+        return True
+
     def _save_plugin_config(self) -> None:
         """把当前勾选状态写成一个长期 patch 文件，并挂到当前预设。"""
         preset = self._current_preset()
         cache = getattr(self, "_plugin_cache", {})
         if not preset or not cache:
+            return
+        if self._is_independent_profile(self.profile_combo.get() or preset.profile):
+            self._persist_plugin_toggles(show_message=True)
             return
         name = self.config_name_var.get().strip() or "我的插件配置"
         filename = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", name).strip("_") or "config"
